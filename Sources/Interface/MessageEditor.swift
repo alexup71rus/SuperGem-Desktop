@@ -1,0 +1,149 @@
+import SwiftUI
+
+/// A plain-text editor preserves IME composition and the standard macOS editing shortcuts.
+struct MessageEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var height: CGFloat
+    var focus: Int
+    var maximumHeight: CGFloat
+    var editable: Bool
+    var submit: () -> Void
+    var attach: ([URL]) -> Void
+    var pasteImage: (Data) -> Void
+
+    final class Editor: NSTextView {
+        var submit: (() -> Void)?
+        var attach: (([URL]) -> Void)?
+        var pasteImage: ((Data) -> Void)?
+        var wantsFocus = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            wantsFocus = true
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(becomeActive),
+                                                       name: NSWindow.didBecomeKeyNotification, object: window)
+                becomeActive()
+            }
+        }
+
+        @objc func becomeActive() {
+            guard wantsFocus, window?.isKeyWindow == true, isEditable else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.wantsFocus, self.window?.isKeyWindow == true, self.isEditable else { return }
+                self.wantsFocus = false
+                self.window?.makeFirstResponder(self)
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if (event.keyCode == 36 || event.keyCode == 76) && !hasMarkedText() {
+                if event.modifierFlags.intersection([.option, .shift]).isEmpty {
+                    if !event.isARepeat { submit?() }
+                } else { insertNewlineIgnoringFieldEditor(self) }
+            } else { super.keyDown(with: event) }
+        }
+
+        override func paste(_ sender: Any?) {
+            let pasteboard = NSPasteboard.general
+            if let files = pasteboard.readObjects(forClasses: [NSURL.self],
+                     options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty {
+                attach?(files)
+            } else if let image = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
+                pasteImage?(image)
+            } else { pasteAsPlainText(sender) }
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            let changed = newSize.width != frame.width
+            super.setFrameSize(newSize)
+            if changed { (delegate as? Coordinator)?.measure(self) }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var owner: MessageEditor
+        var token: Int?
+        init(_ owner: MessageEditor) { self.owner = owner }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? Editor else { return }
+            owner.text = editor.string
+            measure(editor)
+        }
+
+        func measure(_ editor: Editor) {
+            guard editor.bounds.width > 0 else { return }
+            DispatchQueue.main.async { [weak self, weak editor] in
+                guard let self, let editor, let layout = editor.layoutManager, let container = editor.textContainer else { return }
+                layout.ensureLayout(for: container)
+                let height = min(self.owner.maximumHeight, max(23, ceil(layout.usedRect(for: container).height) + 4))
+                if self.owner.height != height { self.owner.height = height }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let view = NSScrollView()
+        view.borderType = .noBorder
+        view.drawsBackground = false
+        view.hasVerticalScroller = true
+        view.autohidesScrollers = true
+        view.scrollerStyle = .overlay
+        let editor = Editor(frame: .init(x: 0, y: 0, width: 280, height: 23))
+        editor.minSize = .init(width: 0, height: 23)
+        editor.maxSize = .init(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        editor.isVerticallyResizable = true
+        editor.isHorizontallyResizable = false
+        editor.autoresizingMask = .width
+        editor.textContainer?.containerSize = .init(width: 280, height: CGFloat.greatestFiniteMagnitude)
+        editor.textContainer?.widthTracksTextView = true
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.textContainerInset = .init(width: 0, height: 2)
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.allowsUndo = true
+        editor.drawsBackground = false
+        editor.font = .systemFont(ofSize: 15)
+        editor.textColor = .labelColor
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.delegate = context.coordinator
+        editor.setAccessibilityLabel("Сообщение")
+        editor.setAccessibilityIdentifier("Composer")
+        view.documentView = editor
+        return view
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let editor = scroll.documentView as? Editor else { return }
+        context.coordinator.owner = self
+        editor.submit = submit
+        editor.attach = attach
+        editor.pasteImage = pasteImage
+        editor.isEditable = editable
+        if editor.string != text && !editor.hasMarkedText() {
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
+            context.coordinator.measure(editor)
+        }
+        if context.coordinator.token != focus {
+            context.coordinator.token = focus
+            editor.wantsFocus = true
+        }
+        if editor.wantsFocus { editor.becomeActive() }
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        guard let editor = scroll.documentView as? Editor else { return }
+        editor.delegate = nil
+        editor.submit = nil
+        editor.attach = nil
+        editor.pasteImage = nil
+    }
+}
