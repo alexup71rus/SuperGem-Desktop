@@ -97,6 +97,24 @@ func runDesktopSkillTests() throws {
     try expect(try reopened.draft(for: authoredID).instructions == "Revised procedure", "Edit did not persist")
 
     try expect(!reopened.isEnabled("builtin"), "A disabled built-in did not survive restart")
+    reopened.setEnabled(true, for: "builtin")
+    reopened.setSkillsEnabled(false, in: .user)
+    try expect(reopened.enabledSkills.map(\.id) == ["builtin"], "Bulk disable missed an authored or folder skill")
+    let restored = SkillLibrary(directory: defaultRoot, bundledDirectory: bundle, defaults: defaults)
+    try expect(restored.enabledSkills.map(\.id) == ["builtin"], "Bulk disable did not persist")
+    let userSwitch = SkillSwitch(skills: restored, scope: .user)
+    try expect(!userSwitch.selection.wrappedValue, "User switch stayed on")
+    userSwitch.selection.wrappedValue = true
+    try expect(Set(restored.enabledSkills.map(\.id)) == ["builtin", "sample", authoredID], "Restore changed an unselected import")
+    restored.setEnabled(false, for: authoredID)
+    restored.setSkillsEnabled(false, in: .bundled)
+    try expect(restored.enabledSkills.map(\.id) == ["sample"], "Disabling built-ins changed the user selection")
+    let master = SkillSwitch(skills: restored)
+    master.selection.wrappedValue = false
+    master.selection.wrappedValue = true
+    try expect(restored.enabledSkills.map(\.id) == ["sample"], "Master turned on a previously disabled group")
+    restored.setSkillsEnabled(true, in: .bundled)
+    try expect(Set(restored.enabledSkills.map(\.id)) == ["builtin", "sample"], "Built-in switch did not restore the selection")
     library.setEnabled(true, for: "builtin")
     library.resetDirectory()
     try expect(library.isEnabled("builtin"), "Built-ins should keep their setting across directories")
@@ -131,7 +149,97 @@ func runDesktopSkillTests() throws {
 }
 
 final class SkillDesktopTests: XCTestCase {
+    @MainActor func testSwitchRestoresLegacyAndPartialSelectionAcrossLaunches() async throws {
+        let bundle = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Vendor/SuperGem/Skills/Bundled")
+        let fixture = try ChatFixture(bundle: bundle)
+        defer { fixture.close() }
+        let ids = fixture.skills.skills.map(\.id)
+        XCTAssertGreaterThan(ids.count, 1)
+        fixture.defaults.set(ids, forKey: "supergem.skills.disabled")
+        func reopen() -> SkillLibrary {
+            SkillLibrary(directory: fixture.skills.directory, bundledDirectory: bundle, defaults: fixture.defaults)
+        }
+        let library = reopen()
+        let master = SkillSwitch(skills: library)
+        XCTAssertFalse(master.selection.wrappedValue)
+        XCTAssertTrue(library.savedSelection(in: .all).isEmpty)
+        master.selection.wrappedValue = true
+        XCTAssertEqual(library.enabledSkills.map(\.id), ids)
+        library.setEnabled(false, for: "weather")
+        master.selection.wrappedValue = false
+        XCTAssertTrue(library.enabledSkills.isEmpty)
+        let next = reopen()
+        let toggle = SkillSwitch(skills: next)
+        XCTAssertFalse(toggle.selection.wrappedValue)
+        toggle.selection.wrappedValue = true
+        XCTAssertTrue(toggle.selection.wrappedValue)
+        XCTAssertEqual(reopen().enabledSkills.map(\.id), ids.filter { $0 != "weather" })
+    }
+
     @MainActor func testCatalog() async throws {
         try runDesktopSkillTests()
+    }
+
+    @MainActor func testDisabledSkillsLeaveSystemToolsInNextRequest() async throws {
+        let bundle = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Vendor/SuperGem/Skills/Bundled")
+        let data = try ChatFixture(bundle: bundle)
+        defer { data.close() }
+        try await data.withModel()
+        data.hub.webEnabled = true
+        data.hub.factsEnabled = true
+        let custom = try data.skills.save(SkillDraft(title: "Private fixture", summary: "Fixture", instructions: "Test instruction"))
+        let engine = ScriptedEngine([
+            { _, tools in
+                let names = Set(tools.map(\.name))
+                XCTAssertTrue(names.contains("weather"))
+                XCTAssertTrue(names.contains(SkillLibrary.activationName))
+                return Reply(text: "First")
+            },
+            { _, tools in
+                let names = Set(tools.map(\.name))
+                XCTAssertTrue(names.contains("fact_add") && names.contains("web_search"))
+                XCTAssertTrue(names.isDisjoint(with: ["weather", SkillLibrary.activationName, SkillLibrary.listingName]))
+                return Reply(text: "Second")
+            },
+            { _, tools in
+                let names = Set(tools.map(\.name))
+                XCTAssertTrue(names.contains("weather") && names.contains(SkillLibrary.activationName))
+                return Reply(text: "Third")
+            }
+        ])
+        let workspace = data.workspace(engine)
+        let chat = workspace.chat
+        chat.toolsEnabled = true
+        chat.selectedSkill = custom
+        data.skills.setSkillsEnabled(false, in: .user)
+        XCTAssertNil(chat.selectedSkill)
+        XCTAssertFalse(data.skills.catalog([:]).contains("Private fixture"))
+        chat.draft = "One"
+        workspace.submit()
+        try await data.wait { !chat.busy }
+        XCTAssertEqual(chat.items.last?.text, "First")
+        chat.selectedSkill = "weather"
+        let master = SkillSwitch(skills: data.skills)
+        master.selection.wrappedValue = false
+        XCTAssertTrue(chat.toolsEnabled)
+        XCTAssertNil(chat.selectedSkill)
+        XCTAssertTrue(chat.availableSkills.isEmpty)
+        XCTAssertFalse(data.skills.canOpenCard("game"))
+        chat.draft = "Two"
+        workspace.submit()
+        try await data.wait { !chat.busy }
+        XCTAssertEqual(chat.items.last?.text, "Second")
+        master.selection.wrappedValue = true
+        XCTAssertFalse(data.skills.isEnabled(custom))
+        chat.draft = "Three"
+        workspace.submit()
+        try await data.wait { !chat.busy }
+        XCTAssertEqual(chat.items.last?.text, "Third")
+        master.selection.wrappedValue = false
+        data.skills.setEnabled(true, for: "weather")
+        XCTAssertEqual(chat.availableSkills.map(\.id), ["weather"])
+        XCTAssertTrue(chat.availableTools.contains { $0.name == "weather" })
     }
 }

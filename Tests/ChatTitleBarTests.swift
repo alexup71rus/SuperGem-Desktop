@@ -1,63 +1,56 @@
-import SwiftUI
+import AppKit
 import XCTest
 @testable import SuperGemDesktop
 
-private final class DragRecordingWindow: NSWindow {
-    var dragEvent: NSEvent?
-    override func performDrag(with event: NSEvent) { dragEvent = event }
-}
-
 final class ChatTitleBarTests: XCTestCase {
-    @MainActor func testHeaderPassesPressToWindowOnlyOnFreeSpace() async throws {
+    @MainActor func testSystemToolbarKeepsChatOutsideWindowDragRegions() async throws {
         _ = NSApplication.shared
         let data = try ChatFixture()
         defer { data.close() }
         try await data.withModel()
         let workspace = data.workspace(ScriptedEngine([]))
         let app = ApplicationController()
-        let window = DragRecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 736),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        let content = NSHostingView(rootView: DesktopChat(workspace: workspace).environmentObject(app))
-        content.sizingOptions = []
-        window.contentView = content
-        defer { window.contentView = nil }
+        let window = DesktopChat.makeWindow(workspace: workspace, app: app)
+        defer { window.contentViewController = nil }
+        let content = try XCTUnwrap(window.contentView)
+        let frame = try XCTUnwrap(content.superview)
+        XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+        XCTAssertFalse(window.titlebarAppearsTransparent)
+        XCTAssertTrue(window.isMovable)
+        XCTAssertFalse(window.isMovableByWindowBackground)
 
-        func target(_ x: CGFloat, _ y: CGFloat) -> NSView? {
-            guard let frame = content.superview else { return nil }
-            return frame.hitTest(content.convert(NSPoint(x: x, y: y), to: frame.superview))
-        }
-
-        for sidebar in [true, false, true] {
+        for (sidebar, width) in [(true, 1060), (false, 740), (true, 740), (true, 1440)] {
             workspace.sidebarVisible = sidebar
-            let start: CGFloat = sidebar ? 229 : 72
+            window.setFrame(NSRect(x: 0, y: 0, width: width, height: 610), display: false)
             try await data.wait {
-                content.layoutSubtreeIfNeeded()
-                return target(start + 84, 25) is NSControl
+                frame.layoutSubtreeIfNeeded()
+                let controls = window.toolbar?.visibleItems?.compactMap(\.view) ?? []
+                return controls.count == (sidebar ? 5 : 4) &&
+                    controls.allSatisfy { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
             }
             XCTAssertFalse(window.isVisible)
-            for x: CGFloat in sidebar ? [102, 670, 930] : [460, 750, 930] {
-                for y: CGFloat in [5, 24, 31, 33, 45, 48] {
-                    for _ in 0..<5 {
-                        let view = try XCTUnwrap(target(x, y) as? ChatTitleBarBackground.DragView, "Header at \(x), \(y)")
-                        XCTAssertTrue(view.acceptsFirstMouse(for: nil))
-                        // The recording window receives an inert token. No events are posted to macOS.
-                        let token = NSEvent()
-                        view.mouseDown(with: token)
-                        XCTAssertTrue(window.dragEvent === token)
-                    }
+            let toolbar = try XCTUnwrap(window.toolbar)
+            XCTAssertTrue(toolbar.isVisible)
+            let buttons = toolbar.items.compactMap(\.view)
+            let zoom = try XCTUnwrap(window.standardWindowButton(.zoomButton))
+            let zoomEdge = zoom.convert(zoom.bounds, to: frame).maxX
+            let firstButton = try XCTUnwrap(buttons.first)
+            let leftGap = (zoomEdge + firstButton.convert(firstButton.bounds, to: frame).minX) / 2
+            let gap = try XCTUnwrap(toolbar.items.firstIndex { $0.itemIdentifier == .flexibleSpace })
+            let model = try XCTUnwrap(toolbar.items.prefix(gap).last?.view)
+            let action = try XCTUnwrap(toolbar.items.dropFirst(gap + 1).first?.view)
+            let rightGap = (model.convert(model.bounds, to: frame).maxX + action.convert(action.bounds, to: frame).minX) / 2
+            let top = frame.bounds.maxY
+            let barHeight = top - content.frame.maxY
+            XCTAssertGreaterThan(barHeight, 0)
+            for x in [leftGap, rightGap] {
+                for fraction: CGFloat in [0.2, 0.5, 0.8] {
+                    let point = NSPoint(x: x, y: top - barHeight * fraction)
+                    let target = try XCTUnwrap(frame.hitTest(frame.convert(point, to: frame.superview)))
+                    XCTAssertFalse(target.isDescendant(of: content))
+                    XCTAssertFalse(buttons.contains { target.isDescendant(of: $0) })
+                    XCTAssertTrue(target.mouseDownCanMoveWindow)
                 }
-                XCTAssertFalse(target(x, 55) is ChatTitleBarBackground.DragView)
-            }
-            for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-                let button = try XCTUnwrap(window.standardWindowButton(kind))
-                let center = content.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
-                XCTAssertFalse(target(center.x, center.y) is ChatTitleBarBackground.DragView)
-            }
-            for x: CGFloat in sidebar ? [164, 202, start + 30, 1030] : [start + 30, 992, 1030] {
-                XCTAssertFalse(target(x, 25) is ChatTitleBarBackground.DragView, "\(x)")
             }
         }
     }

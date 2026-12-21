@@ -3,21 +3,14 @@ import SwiftUI
 struct ConversationSidebar: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var workspace: DesktopWorkspace
+    @Binding var clearAll: Bool
     @State private var query = ""
     @State private var remove: Conversation?
-    @State private var clearAll = false
     @State private var rename: Conversation?
     @State private var title = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer()
-                ClearChatsButton(workspace: workspace, chat: workspace.chat) { clearAll = true }
-                RoundButton("square.and.pencil", "Новый чат  ⌘N") { app.startChat() }
-                    .disabled(workspace.blocked)
-            }.frame(height: 49).padding(.trailing, 11)
-            .background { ChatTitleBarBackground() }
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Поиск чатов", text: $query).textFieldStyle(.plain)
@@ -26,7 +19,7 @@ struct ConversationSidebar: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 12).padding(.bottom, 14)
+            .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 14)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if workspace.conversations.isEmpty {
@@ -129,20 +122,6 @@ struct ConversationSidebar: View {
         .background(.primary.opacity(active ? 0.083 : 0), in: RoundedRectangle(cornerRadius: 9))
         .contextMenu { actions(item) }
         .padding(.horizontal, 10)
-    }
-}
-
-private struct ClearChatsButton: View {
-    @ObservedObject var workspace: DesktopWorkspace
-    @ObservedObject var chat: ChatSession
-    let action: () -> Void
-
-    var body: some View {
-        let empty = workspace.conversations.isEmpty && chat.items.isEmpty && !chat.hasUnavailableHistory &&
-            chat.draft.isEmpty && chat.attachments.isEmpty
-        RemoveButton("Удалить все чаты", action: action)
-            .disabled(empty || workspace.blocked)
-            .accessibilityIdentifier("deleteAllChats")
     }
 }
 

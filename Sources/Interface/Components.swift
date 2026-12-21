@@ -218,6 +218,24 @@ struct ModelFeatures: View {
     }
 }
 
+struct CPUThreadPicker: View {
+    @ObservedObject var chat: ChatSession
+    let model: ModelFile
+
+    var selection: Binding<Int> {
+        Binding(get: { Int(chat.computeSettings(for: model).threads) },
+                set: { chat.setCPUThreads($0, for: model) })
+    }
+
+    var body: some View {
+        Picker("Потоки CPU", selection: selection) {
+            ForEach(1...DesktopCompute.maximum, id: \.self) { count in
+                Text("\(count)").tag(count)
+            }
+        }
+    }
+}
+
 struct ModelMenu: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var models: ModelCatalog
@@ -248,6 +266,11 @@ struct ModelMenu: View {
                                 }
                             }.pickerStyle(.inline)
                         }.disabled(chat.localGenerationActive)
+                        if mode == .cpu {
+                            Menu("Потоки CPU · \(chat.computeSettings(for: model).threads)") {
+                                CPUThreadPicker(chat: chat, model: model).pickerStyle(.inline)
+                            }
+                        }
                     }
                 }
             }

@@ -123,7 +123,7 @@ final class LocalHTTPTests: XCTestCase {
         let compute: DesktopCompute.Mode = ProcessInfo.processInfo.environment["SUPERGEM_TEST_GPU"] == "1" ? .gpu : .cpu
         let engine = LocalEngine()
         let bridge = InferenceBridge(engine: engine, model: model, capabilities: capabilities,
-                                     options: LocalOptions(temperature: 0, compute: compute))
+                                     options: LocalOptions(temperature: 0, compute: DesktopCompute(mode: compute)))
         let (server, base) = try await start(bridge)
         defer { server.stop() }
         let models = try await CloudDiscovery.list(base: base, key: key)

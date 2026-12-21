@@ -87,7 +87,7 @@ final class LiveModelsTests: XCTestCase {
                 } catch { chat.stop(); throw error }
                 let reply = try XCTUnwrap(chat.items.last)
                 let reuse = await engine.reusedTokenCount
-                print("Live \(model.displayName) · \(chat.computeMode(for: model).rawValue) · \(DesktopCompute.threads) threads · \(start.duration(to: .now)) · reused \(reuse) · \(reply.activities.map(\.name)) · \(reply.text.prefix(180))")
+                print("Live \(model.displayName) · \(chat.computeMode(for: model).rawValue) · \(chat.computeSettings(for: model).threads) threads · \(start.duration(to: .now)) · reused \(reuse) · \(reply.activities.map(\.name)) · \(reply.text.prefix(180))")
                 XCTAssertNil(chat.error, chat.error ?? "")
                 XCTAssertFalse(reply.user)
                 XCTAssertNil(reply.problem, reply.problem ?? "")

@@ -2,6 +2,50 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct SkillSwitch: View {
+    @ObservedObject var skills: SkillLibrary
+    var scope: SkillLibrary.Scope = .all
+
+    var selection: Binding<Bool> {
+        Binding(
+            get: { !skills.skillIDs(in: scope).isSubset(of: skills.disabledSkillIDs) },
+            set: { skills.setSkillsEnabled($0, in: scope) }
+        )
+    }
+
+    var body: some View {
+        let enableAll = !selection.wrappedValue && skills.savedSelection(in: scope).isEmpty
+        let title = switch scope {
+        case .all: enableAll ? "Включить все" : "Навыки"
+        case .user: "Пользовательские"
+        case .bundled: "Встроенные"
+        }
+        HStack(spacing: 8) {
+            Text(title).lineLimit(1)
+            Toggle(title, isOn: selection)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .disabled(skills.skillIDs(in: scope).isEmpty)
+        .help(enableAll ? "Включить все навыки этой группы во всех чатах" : "При включении вернётся прежний выбор навыков во всех чатах")
+    }
+}
+
+struct SkillGroupSwitches: View {
+    @ObservedObject var skills: SkillLibrary
+
+    var body: some View {
+        if !skills.skillIDs(in: .user).isEmpty && !skills.skillIDs(in: .bundled).isEmpty {
+            HStack {
+                SkillSwitch(skills: skills, scope: .user)
+                Spacer(minLength: 16)
+                SkillSwitch(skills: skills, scope: .bundled)
+            }
+        }
+    }
+}
+
 struct DesktopSkillsSettings: View {
     @ObservedObject var skills: SkillLibrary
     @State private var search = ""
@@ -77,9 +121,16 @@ struct DesktopSkillsSettings: View {
             }
 
             Section {
+                HStack {
+                    Text("Включено \(skills.enabledSkills.count) из \(skills.skills.count)")
+                        .monospacedDigit()
+                    Spacer()
+                    SkillSwitch(skills: skills)
+                }
+                SkillGroupSwitches(skills: skills)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Поиск навыков", text: $search)
+                    TextField("Поиск навыков", text: $search, prompt: Text("Поиск навыков"))
                         .labelsHidden()
                         .accessibilityLabel("Поиск навыков")
                         .textFieldStyle(.plain)
@@ -108,6 +159,8 @@ struct DesktopSkillsSettings: View {
                     Text(search.isEmpty ? "Навыков пока нет." : "Ничего не найдено.")
                         .foregroundStyle(.secondary)
                 }
+            } footer: {
+                Text("Отключение действует во всех чатах. Память, поиск и другие системные инструменты настраиваются отдельно.")
             }
 
             let authored = results.filter(\.isAuthored)

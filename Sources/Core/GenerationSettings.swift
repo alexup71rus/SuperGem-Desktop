@@ -44,7 +44,7 @@ struct GenerationRequest {
     let settings: GenerationSettings
     let capabilities: ModelCapabilities
     var adapter: LocalAdapter? = nil
-    var compute: DesktopCompute.Mode = .cpu
+    var compute = DesktopCompute()
 
     var limit: Int { settings.effectiveLimit(capabilities) }
     var thinking: Bool {

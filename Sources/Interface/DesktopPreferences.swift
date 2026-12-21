@@ -85,7 +85,6 @@ struct DesktopPreferences: View {
 private struct GenerationPreferences: View {
     @ObservedObject var chat: ChatSession
     @ObservedObject var models: ModelCatalog
-    @AppStorage(DesktopCompute.preference) private var threads = DesktopCompute.defaultThreads
     @State private var adapterImport = false
     @State private var busy = false
     @State private var info: String?
@@ -127,9 +126,12 @@ private struct GenerationPreferences: View {
                 }
             }
             .disabled(!models.hasSelection)
-            if !models.isRemote {
+            if let model = models.current {
+                let cpu = chat.computeMode(for: model) == .cpu
                 Section {
-                    Stepper("Потоки CPU    \(threads)", value: $threads, in: 1...DesktopCompute.maximum)
+                    if cpu {
+                        CPUThreadPicker(chat: chat, model: model)
+                    }
                     HStack {
                         Button("Выгрузить модель") {
                             Task {
@@ -142,7 +144,8 @@ private struct GenerationPreferences: View {
                 } header: {
                     Text("Локальная генерация")
                 } footer: {
-                    Text("Веса загружаются при первом запросе. Число потоков применяется со следующего ответа.")
+                    Text(cpu ? "Число потоков сохраняется для этой модели и меняется со следующего запроса."
+                             : "Веса загружаются при первом запросе.")
                 }
                 if models.current?.family.supportsStudioAdapter == true {
                     adapterControls

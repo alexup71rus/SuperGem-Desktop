@@ -237,20 +237,10 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
     @objc func showMain() {
         hidePanel()
         if chatWindow == nil {
-            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1060, height: 736),
-                                  styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-                                  backing: .buffered, defer: false)
-            window.title = "SuperGem"
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.isReleasedWhenClosed = false
-            window.minSize = .init(width: 740, height: 510)
+            let window = DesktopChat.makeWindow(workspace: workspace, app: self)
             window.delegate = self
             window.center()
             window.setFrameAutosaveName("SuperGem Main")
-            let content = NSHostingView(rootView: DesktopChat(workspace: workspace).environmentObject(self))
-            content.sizingOptions = []
-            window.contentView = content
             chatWindow = window
         }
         chatWindow?.makeKeyAndOrderFront(nil)

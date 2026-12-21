@@ -3,12 +3,14 @@ import XCTest
 
 private actor ComputeRecordingEngine: ChatInference {
     private(set) var modes: [DesktopCompute.Mode] = []
+    private(set) var threads: [Int32] = []
 
     func unload() {}
 
     func generate(file: URL, family: ModelFamily, messages: [Turn], tools: [ToolSpec], thinking: Bool,
                   forceTool: Bool, options: LocalOptions, onText: @escaping @Sendable (String) -> Void) async throws -> Reply {
-        modes.append(options.compute)
+        modes.append(options.compute.mode)
+        threads.append(options.compute.threads)
         if modes.count == 1 {
             return Reply(text: "", calls: [.init(name: "fact_add", arguments: ["text": "Test"])])
         }
@@ -27,8 +29,16 @@ final class ComputeModeTests: XCTestCase {
         let engine = ComputeRecordingEngine()
         let session = data.session(engine)
 
+        let legacy = min(3, DesktopCompute.maximum)
+        data.defaults.set(legacy, forKey: "local.cpuThreads")
+        let picker = CPUThreadPicker(chat: session, model: first)
+        XCTAssertEqual(picker.selection.wrappedValue, legacy)
+        picker.selection.wrappedValue = 1
+        XCTAssertEqual(data.session(engine).computeSettings(for: first).threads, 1)
         XCTAssertEqual(session.computeMode(for: first), .cpu)
         session.setComputeMode(.gpu, for: first)
+        picker.selection.wrappedValue = DesktopCompute.maximum
+        XCTAssertEqual(session.computeSettings(for: first).threads, Int32(legacy))
         XCTAssertEqual(data.session(engine).computeMode(for: first), .gpu)
 
         let otherFile = data.root.appending(path: "Other.gguf")
@@ -39,6 +49,10 @@ final class ComputeModeTests: XCTestCase {
         let other = try XCTUnwrap(data.models.installed.first { $0.id != first.id })
         data.models.selectLocal(other)
         XCTAssertEqual(session.computeMode(for: other), .cpu)
+        XCTAssertEqual(session.computeSettings(for: other).threads, Int32(legacy))
+        session.setCPUThreads(DesktopCompute.maximum, for: other)
+        session.setCPUThreads(0, for: other)
+        XCTAssertEqual(session.computeSettings(for: other).threads, Int32(DesktopCompute.maximum))
         data.models.selectLocal(first)
         XCTAssertEqual(session.computeMode(for: first), .gpu)
 
@@ -60,5 +74,44 @@ final class ComputeModeTests: XCTestCase {
         try await data.wait { !session.busy }
         let modes = await engine.modes
         XCTAssertEqual(modes, [.gpu, .gpu, .cpu])
+        let counts = await engine.threads
+        XCTAssertEqual(counts, [Int32(legacy), Int32(legacy), 1])
     }
+
+    #if DEBUG
+    @MainActor func testThreadChangeOnLoadedCPUModel() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SUPERGEM_TEST_CPU"], path.hasPrefix("/") else {
+            throw XCTSkip("Set SUPERGEM_TEST_CPU to test thread changes on a local GGUF")
+        }
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let file = try XCTUnwrap(ModelFile.knownModels.filter { $0.weight.isInstalled(in: directory) }
+            .min { $0.size < $1.size })
+        let data = try ChatFixture(weights: [file.weight.localURL(in: directory), file.projectorURL(in: directory)].compactMap { $0 })
+        defer { data.close() }
+        data.models.selectLocal(file)
+        try await data.wait { !data.models.checkingModel }
+        let model = try XCTUnwrap(data.models.current)
+        let engine = LocalEngine()
+        let chat = data.session(engine)
+        chat.settings.temperature = 0
+        chat.toolsEnabled = false
+        let picker = CPUThreadPicker(chat: chat, model: model)
+        for (index, count) in [DesktopCompute.defaultThreads, DesktopCompute.maximum, min(4, DesktopCompute.maximum)].enumerated() {
+            picker.selection.wrappedValue = count
+            chat.draft = "Сколько будет \(index + 2) + 2? Ответь только цифрой."
+            chat.send()
+            try await data.wait(seconds: 90) { !chat.busy }
+            XCTAssertNil(chat.error)
+            XCTAssertFalse(chat.items.last?.text.isEmpty ?? true)
+            let actual = await engine.textThreadCounts
+            let loads = await engine.weightLoadCount
+            let reuse = await engine.reusedTokenCount
+            print("CPU \(model.displayName) · decode/batch \(actual) · weight loads \(loads) · reused tokens \(reuse)")
+            XCTAssertEqual(actual, [Int32(count), Int32(count)])
+            XCTAssertEqual(loads, 1)
+            if index > 0 { XCTAssertGreaterThan(reuse, 0) }
+        }
+        await engine.unload()
+    }
+    #endif
 }

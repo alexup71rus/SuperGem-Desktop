@@ -30,6 +30,13 @@ actor LocalEngine {
     private(set) var weightLoadCount = 0
     private(set) var reusedTokenCount = 0
 
+    #if DEBUG
+    var textThreadCounts: [Int32] {
+        guard let context = loaded?.textContext?.pointer else { return [] }
+        return [llama_n_threads(context), llama_n_threads_batch(context)]
+    }
+    #endif
+
     func generate(
         file: URL, family: ModelFamily, messages: [Turn], tools: [ToolSpec], thinking: Bool,
         forceTool: Bool = false, options: LocalOptions = .init(), onText: @escaping @Sendable (String) -> Void
@@ -88,7 +95,8 @@ actor LocalEngine {
         forceTool: Bool, options: LocalOptions, cancellation: CancellationFlag, onText: (String) -> Void
     ) throws -> Reply {
         try cancellation.check()
-        let model = try load(file, compute: options.compute, cancellation: cancellation, onLoad: options.onLoad)
+        let threads = options.compute.threads
+        let model = try load(file, compute: options.compute.mode, cancellation: cancellation, onLoad: options.onLoad)
         guard family == .auto || family == model.family else { throw LocalEngineError.unsupported }
         try model.configureAdapter(options.adapter, cancellation: cancellation)
         let single = forceTool && messages.last?.role == "user" && tools.count == 1 ? tools.first : nil
@@ -108,7 +116,7 @@ actor LocalEngine {
             guard let file = options.projector else { throw LocalEngineError.missingProjector }
             // Free the text KV before initializing the image encoder.
             model.textContext = nil
-            projector = try visionProjector(file, model: model, cancellation: cancellation, onLoad: options.onLoad)
+            projector = try visionProjector(file, model: model, threads: threads, cancellation: cancellation, onLoad: options.onLoad)
         }
         var prompt = LocalPrompt(
             family: model.family, thinking: requestedThinking, lfmThinking: model.lfmThinking,
@@ -151,9 +159,10 @@ actor LocalEngine {
         let contextSize = min(contextLimit, max(3072, ((required + 255) / 256) * 256))
         // Larger batches make fewer passes over mapped expert pages during prefill.
         let batchSize = model.compute == .cpu && model.family == .gigachat ? 512 : 128
-        let threads = DesktopCompute.threads
         let state: DecodeContext
-        if let textContext = model.textContext, textContext.limit == contextLimit, textContext.threads == threads, textContext.capacity >= required {
+        if let textContext = model.textContext, textContext.limit == contextLimit, textContext.capacity >= required {
+            // The thread budget can change without invalidating the conversation's KV cache.
+            llama_set_n_threads(textContext.pointer, threads, threads)
             state = textContext
         } else {
             model.textContext = nil
@@ -373,7 +382,7 @@ actor LocalEngine {
     }
 
     private func visionProjector(
-        _ file: URL, model: Model, cancellation: CancellationFlag, onLoad: () -> Void
+        _ file: URL, model: Model, threads: Int32, cancellation: CancellationFlag, onLoad: () -> Void
     ) throws -> VisionProjector {
         let url = file.standardizedFileURL
         guard let attributes = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
@@ -381,13 +390,13 @@ actor LocalEngine {
             throw LocalEngineError.invalidProjector
         }
         if let projector = model.visionProjector, projector.url == url, projector.size == size,
-           projector.modified == attributes.contentModificationDate {
+           projector.modified == attributes.contentModificationDate, projector.threads == threads {
             Self.log.debug("Reusing GGUF image encoder weights")
             return projector
         }
         model.visionProjector = nil
         let projector = try VisionProjector(file: url, size: size, modified: attributes.contentModificationDate,
-                                             model: model, cancellation: cancellation, onLoad: onLoad)
+                                             model: model, threads: threads, cancellation: cancellation, onLoad: onLoad)
         model.visionProjector = projector
         return projector
     }
@@ -450,7 +459,6 @@ actor LocalEngine {
 }
 
 private final class DecodeContext {
-    let threads: Int32
     private static let log = Logger(subsystem: "SuperGemDesktop", category: "GGUF")
     let pointer: OpaquePointer
     let limit: Int
@@ -462,7 +470,6 @@ private final class DecodeContext {
     var tokens: [llama_token] = []
 
     init(model: OpaquePointer, size: Int, limit: Int, batchSize: Int, threads: Int32, compute: DesktopCompute.Mode) throws {
-        self.threads = threads
         self.limit = limit
         recurrent = llama_model_is_recurrent(model) || llama_model_is_hybrid(model)
         slidingWindow = Int(llama_model_n_swa(model))
@@ -1104,13 +1111,15 @@ enum StudioAdapter {
 }
 
 private final class VisionProjector {
+    let threads: Int32
     let pointer: OpaquePointer
     let url: URL
     let size: Int
     let modified: Date?
 
-    init(file: URL, size: Int, modified: Date?, model: Model, cancellation: CancellationFlag,
+    init(file: URL, size: Int, modified: Date?, model: Model, threads: Int32, cancellation: CancellationFlag,
          onLoad: () -> Void) throws {
+        self.threads = threads
         url = file
         self.size = size
         self.modified = modified
@@ -1122,7 +1131,7 @@ private final class VisionProjector {
         parameters.device = model.metalDevice
         parameters.warmup = false
         parameters.print_timings = false
-        parameters.n_threads = DesktopCompute.threads
+        parameters.n_threads = threads
         parameters.progress_callback = { _, data in
             guard let data else { return true }
             return !Unmanaged<CancellationFlag>.fromOpaque(data).takeUnretainedValue().isCancelled

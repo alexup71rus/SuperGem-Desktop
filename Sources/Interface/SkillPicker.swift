@@ -17,10 +17,12 @@ struct SkillPicker: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Найти навык", text: $query).textFieldStyle(.plain)
                 if !query.isEmpty { RoundButton("xmark.circle.fill", "Очистить", diameter: 20) { query = "" } }
+                Text("\(options.count)").foregroundStyle(.secondary).monospacedDigit()
             }.padding(13).frame(height: 44)
             Divider()
             if options.isEmpty {
-                ContentUnavailableView("Нет подходящих навыков", systemImage: "square.grid.2x2")
+                ContentUnavailableView(skills.enabledSkills.isEmpty && !skills.skills.isEmpty
+                                       ? "Все навыки отключены" : "Нет подходящих навыков", systemImage: "square.grid.2x2")
                     .frame(height: 146)
             } else {
                 ScrollView {
@@ -66,8 +68,12 @@ struct SkillPicker: View {
                 Button("Настроить навыки…") { dismiss(); app.openSettings(.skills) }
                     .buttonStyle(AccentLinkStyle())
                 Spacer()
-                Text("\(options.count)").foregroundStyle(.secondary).monospacedDigit()
+                if !skills.skills.isEmpty {
+                    SkillSwitch(skills: skills)
+                }
             }.padding(12)
+            SkillGroupSwitches(skills: skills)
+                .padding(.horizontal, 12).padding(.bottom, 12)
         }.frame(width: 348)
     }
 }

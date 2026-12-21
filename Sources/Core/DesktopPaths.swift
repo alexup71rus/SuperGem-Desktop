@@ -11,7 +11,7 @@ enum DesktopPaths {
     }()
 }
 
-enum DesktopCompute {
+struct DesktopCompute: Sendable {
     enum Mode: String, CaseIterable, Sendable {
         case cpu = "CPU"
         case gpu = "GPU"
@@ -31,10 +31,27 @@ enum DesktopCompute {
 
     static let maximum = max(1, ProcessInfo.processInfo.activeProcessorCount)
     static let defaultThreads = min(8, maximum)
-    static let preference = "local.cpuThreads"
+    private static let preference = "local.cpuThreads"
 
-    static var threads: Int32 {
-        let value = UserDefaults.standard.integer(forKey: preference)
-        return Int32((1...maximum).contains(value) ? value : defaultThreads)
+    let mode: Mode
+    let threads: Int32
+
+    init(mode: Mode = .cpu, threads: Int = defaultThreads) {
+        self.mode = mode
+        self.threads = Int32(min(max(1, threads), Self.maximum))
+    }
+
+    static func load(for modelID: String, defaults: UserDefaults = .standard) -> Self {
+        let mode = mode(for: modelID, defaults: defaults)
+        // Keep the old global setting as the fallback, including for Metal's CPU work.
+        let legacy = defaults.integer(forKey: preference)
+        let fallback = (1...maximum).contains(legacy) ? legacy : defaultThreads
+        let value = defaults.integer(forKey: preference + "." + modelID)
+        return Self(mode: mode, threads: mode == .cpu && value > 0 ? value : fallback)
+    }
+
+    static func setThreads(_ count: Int, for modelID: String, defaults: UserDefaults = .standard) {
+        guard (1...maximum).contains(count) else { return }
+        defaults.set(count, forKey: preference + "." + modelID)
     }
 }

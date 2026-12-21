@@ -4,37 +4,100 @@ struct DesktopChat: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var workspace: DesktopWorkspace
 
+    @State private var clearAll = false
+
+    @MainActor static func makeWindow(workspace: DesktopWorkspace, app: ApplicationController) -> NSWindow {
+        // Keep the entire toolbar outside the hosting view, including the file drop target.
+        let initialFrame = NSRect(x: 0, y: 0, width: 1060, height: 736)
+        let window = NSWindow(contentRect: initialFrame,
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                              backing: .buffered, defer: false)
+        window.title = "SuperGem"
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        let host = NSHostingController(rootView: DesktopChat(workspace: workspace).environmentObject(app))
+        host.sizingOptions = []
+        window.contentViewController = host
+        window.setFrame(initialFrame, display: false)
+        window.minSize = .init(width: 740, height: 510)
+        return window
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if workspace.sidebarVisible {
-                ConversationSidebar(workspace: workspace).frame(width: 228)
+                ConversationSidebar(workspace: workspace, clearAll: $clearAll).frame(width: 228)
                 Divider().opacity(0.55)
             }
             MainConversation(workspace: workspace, chat: workspace.chat, models: workspace.models, skills: workspace.skills)
                 .id(workspace.tab.id)
         }
-        .ignoresSafeArea(.container, edges: .top)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             guard !files.isEmpty else { return false }
             workspace.attach(files)
             return true
         }
-    }
-}
-
-struct ChatTitleBarBackground: NSViewRepresentable {
-    final class DragView: NSView {
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        // Hand the original press to AppKit before SwiftUI can delay it for gesture recognition.
-        override func mouseDown(with event: NSEvent) {
-            window?.performDrag(with: event)
+        .toolbar {
+            if workspace.sidebarVisible {
+                if #available(macOS 26, *) {
+                    ToolbarSpacer(.fixed)
+                    ToolbarSpacer(.fixed)
+                }
+                ToolbarItem {
+                    ClearChatsButton(workspace: workspace, chat: workspace.chat) { clearAll = true }
+                }
+                ToolbarItem { newChat }
+                if #available(macOS 26, *) { ToolbarSpacer(.fixed) }
+            }
+            ToolbarItem {
+                Button(workspace.sidebarVisible ? "Скрыть чаты" : "Показать чаты", systemImage: "sidebar.left") {
+                    withAnimation(.easeInOut(duration: 0.16)) { workspace.sidebarVisible.toggle() }
+                }
+                .help(workspace.sidebarVisible ? "Скрыть чаты" : "Показать чаты")
+            }
+            ToolbarItem {
+                ModelMenu(models: workspace.models, chat: workspace.chat)
+                    .frame(maxWidth: 310, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+            }
+            ToolbarItem { Spacer() }
+            if !workspace.sidebarVisible {
+                ToolbarItem { newChat }
+            }
+            ToolbarItem {
+                Button("Параметры ответа", systemImage: "slider.horizontal.3") { app.openSettings(.generation) }
+                    .help("Параметры ответа")
+            }
         }
     }
 
-    func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ nsView: DragView, context: Context) {}
+    private var newChat: some View {
+        Button("Новый чат", systemImage: "square.and.pencil") { app.startChat() }
+            .help("Новый чат  ⌘N")
+            .disabled(workspace.blocked)
+    }
+}
+
+private struct ClearChatsButton: View {
+    @ObservedObject var workspace: DesktopWorkspace
+    @ObservedObject var chat: ChatSession
+    let action: () -> Void
+
+    var body: some View {
+        let empty = workspace.conversations.isEmpty && chat.items.isEmpty && !chat.hasUnavailableHistory &&
+            chat.draft.isEmpty && chat.attachments.isEmpty
+        let disabled = empty || workspace.blocked
+        Button(role: .destructive, action: action) {
+            Image(systemName: "trash")
+                .foregroundStyle(disabled ? Color.gray.opacity(0.65) : .red)
+        }
+        .help("Удалить все чаты…")
+        .disabled(disabled)
+        .accessibilityLabel("Удалить все чаты")
+        .accessibilityIdentifier("deleteAllChats")
+    }
 }
 
 private struct MainConversation: View {
@@ -47,21 +110,6 @@ private struct MainConversation: View {
     var body: some View {
         let empty = chat.items.isEmpty
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if !workspace.sidebarVisible { Color.clear.frame(width: 64) }
-                RoundButton("sidebar.left", workspace.sidebarVisible ? "Скрыть чаты" : "Показать чаты") {
-                    withAnimation(.easeInOut(duration: 0.16)) { workspace.sidebarVisible.toggle() }
-                }
-                ModelMenu(models: models, chat: chat)
-                    .frame(maxWidth: 310, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 4)
-                if !workspace.sidebarVisible {
-                    RoundButton("square.and.pencil", "Новый чат  ⌘N") { app.startChat() }.disabled(workspace.blocked)
-                }
-                RoundButton("slider.horizontal.3", "Параметры ответа") { app.openSettings(.generation) }
-            }
-            .padding(.horizontal, 15).frame(height: 50)
-            .background { ChatTitleBarBackground() }
             if empty {
                 Spacer(minLength: 10)
                 if models.hasSelection {

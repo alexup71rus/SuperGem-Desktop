@@ -231,8 +231,61 @@ final class SkillLibrary: ObservableObject {
         entries[id] != nil && !disabledSkillIDs.contains(id)
     }
 
+    enum Scope { case user, bundled, all }
+
+    func skillIDs(in scope: Scope) -> Set<String> {
+        let ids = Set(entries.keys)
+        switch scope {
+        case .user: return ids.subtracting(bundledIDs)
+        case .bundled: return ids.intersection(bundledIDs)
+        case .all: return ids
+        }
+    }
+
+    private func selectionKey(_ scope: Scope) -> String {
+        switch scope {
+        case .bundled: "supergem.skills.selection.bundled"
+        case .user: "supergem.skills.selection.user." + directory.path
+        case .all: "supergem.skills.selection.all." + directory.path
+        }
+    }
+
+    func savedSelection(in scope: Scope) -> Set<String> {
+        let saved = defaults.stringArray(forKey: selectionKey(scope)) ?? []
+        if scope == .all && saved.isEmpty {
+            return savedSelection(in: .user).union(savedSelection(in: .bundled))
+        }
+        return skillIDs(in: scope).intersection(saved)
+    }
+
+    func setSkillsEnabled(_ enabled: Bool, in scope: Scope) {
+        let ids = skillIDs(in: scope)
+        let active = ids.subtracting(disabledSkillIDs)
+        let isOn = !active.isEmpty
+        guard !ids.isEmpty, isOn != enabled else { return }
+        if enabled {
+            let saved = savedSelection(in: scope)
+            defaults.removeObject(forKey: selectionKey(.all))
+            // Version 1.1.9 stored only disabled IDs. In that case the switch
+            // explicitly offers to enable the entire group.
+            storeDisabledIDs(disabledSkillIDs.subtracting(saved.isEmpty ? ids : saved))
+        } else {
+            if scope != .all { defaults.removeObject(forKey: selectionKey(.all)) }
+            defaults.set(active.sorted(), forKey: selectionKey(scope))
+            if scope == .all {
+                for group in [Scope.user, .bundled] {
+                    let subset = active.intersection(skillIDs(in: group))
+                    if !subset.isEmpty { defaults.set(subset.sorted(), forKey: selectionKey(group)) }
+                }
+            }
+            storeDisabledIDs(disabledSkillIDs.union(active))
+        }
+    }
+
     func setEnabled(_ enabled: Bool, for id: String) {
         guard entries[id] != nil, isEnabled(id) != enabled else { return }
+        defaults.removeObject(forKey: selectionKey(.all))
+        defaults.removeObject(forKey: selectionKey(isBundled(id) ? .bundled : .user))
         var updated = disabledSkillIDs
         if enabled {
             updated.remove(id)

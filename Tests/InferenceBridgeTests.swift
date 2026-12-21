@@ -30,7 +30,8 @@ private actor BridgeEngine: ChatInference {
         XCTAssertFalse(forceTool)
         XCTAssertEqual(options.temperature, 0.25)
         XCTAssertEqual(options.maxOutputTokens, 60)
-        XCTAssertEqual(options.compute, .gpu)
+        XCTAssertEqual(options.compute.mode, .gpu)
+        XCTAssertEqual(options.compute.threads, 1)
         XCTAssertFalse(options.autoCompact)
         XCTAssertEqual(options.projector?.lastPathComponent, "projector.gguf")
         options.onLoad()
@@ -74,7 +75,8 @@ final class InferenceBridgeTests: XCTestCase {
         return InferenceBridge(engine: engine, model: model,
                                capabilities: ModelCapabilities(thinking: .toggle, maxContext: 8192, vision: true),
                                options: LocalOptions(contextLimit: 8192, projector: URL(fileURLWithPath: "/synthetic/projector.gguf"),
-                                                     autoCompact: true, onLoad: { XCTFail("Chat callback leaked") }, compute: .gpu))
+                                                     autoCompact: true, onLoad: { XCTFail("Chat callback leaked") },
+                                                     compute: DesktopCompute(mode: .gpu, threads: 1)))
     }
 
     private func mobileRequest(modelID: String, stream: Bool) -> Object {

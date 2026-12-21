@@ -489,6 +489,17 @@ final class ChatSession: ObservableObject {
         DesktopCompute.mode(for: model.id, defaults: defaults)
     }
 
+    func computeSettings(for model: ModelFile) -> DesktopCompute {
+        DesktopCompute.load(for: model.id, defaults: defaults)
+    }
+
+    func setCPUThreads(_ count: Int, for model: ModelFile) {
+        guard catalog.current?.id == model.id, computeMode(for: model) == .cpu,
+              (1...DesktopCompute.maximum).contains(count), count != Int(computeSettings(for: model).threads) else { return }
+        objectWillChange.send()
+        DesktopCompute.setThreads(count, for: model.id, defaults: defaults)
+    }
+
     func setComputeMode(_ mode: DesktopCompute.Mode, for model: ModelFile) {
         guard !localGenerationActive, catalog.current?.id == model.id, mode != computeMode(for: model) else { return }
         objectWillChange.send()
@@ -789,7 +800,7 @@ final class ChatSession: ObservableObject {
                                                          tools: [], options: options, onText: { _ in })
             } else if let model = self.catalog.current {
                 options.adapter = try self.activeAdapter(for: model)
-                options.compute = self.computeMode(for: model)
+                options.compute = self.computeSettings(for: model)
                 reply = try await self.engine.generate(file: model.localURL, family: model.family, messages: messages,
                                                        tools: [], thinking: false, forceTool: false, options: options, onText: { _ in })
             } else { throw SuperGemError("Сначала выберите модель.") }
@@ -860,7 +871,7 @@ final class ChatSession: ObservableObject {
         }
         prepareContext(for: profile)
         let request = GenerationRequest(model: model, remote: profile, settings: settings, capabilities: features,
-                                        adapter: adapter, compute: model.map(computeMode(for:)) ?? .cpu)
+                                        adapter: adapter, compute: model.map(computeSettings(for:)) ?? DesktopCompute())
         var answer = ChatItem(user: false)
         if profile == nil { answer.modelSHA256 = model?.sha256 }
         items += [item, answer]

@@ -170,7 +170,7 @@ final class LocalModelServer: ObservableObject {
                                                        remote: nil, defaults: self.defaults)
                 let options = LocalOptions(contextLimit: settings.effectiveLimit(capabilities),
                                            temperature: settings.temperature, projector: selected.projectorURL,
-                                           compute: DesktopCompute.mode(for: serving, defaults: self.defaults))
+                                           compute: DesktopCompute.load(for: serving, defaults: self.defaults))
                 return InferenceBridge(engine: self.workspace.engine, model: selected,
                                        capabilities: capabilities, options: options)
             }
