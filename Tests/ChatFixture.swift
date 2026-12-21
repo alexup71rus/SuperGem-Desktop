@@ -10,7 +10,8 @@ final class ChatFixture {
     let hub: ToolHub
     let models: ModelCatalog
 
-    init(weights: [URL] = [], bundle: URL? = nil, mcp: MCPManager? = nil) throws {
+    init(weights: [URL] = [], bundle: URL? = nil, mcp: MCPManager? = nil,
+         webSearch: @escaping ToolHub.WebSearch = { _, _, _ in throw SuperGemError("No external HTTP during tests") }) throws {
         root = FileManager.default.temporaryDirectory.appending(path: identity, directoryHint: .isDirectory)
         defaults = try XCTUnwrap(UserDefaults(suiteName: identity))
         let directory = root.appending(path: "Models", directoryHint: .isDirectory)
@@ -22,7 +23,7 @@ final class ChatFixture {
         skills = SkillLibrary(directory: root.appending(path: "Skills"), bundledDirectory: bundle, defaults: defaults)
         let kiwix = KiwixStore(directory: root.appending(path: "Kiwix"), defaults: defaults)
         hub = ToolHub(defaults: defaults, kiwix: kiwix, mcp: mcp, documentDirectory: root.appending(path: "Library"), hasSecret: { _ in false },
-                      webSearch: { _, _ in throw SuperGemError("No external HTTP during tests") },
+                      webSearch: webSearch,
                       webRead: { _ in throw SuperGemError("No external HTTP during tests") })
         models = ModelCatalog(defaults: defaults, directory: directory)
     }

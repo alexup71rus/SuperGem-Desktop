@@ -1659,12 +1659,15 @@ final class ChatSession: ObservableObject {
             let mutates = binding?.mutates ?? ["fact_add", "fact_delete", "fact_update", "mcp_call"].contains(call.name)
             let privateRead = remote && readsPersonalData
             let outbound = binding?.network ?? ToolGroup.web.toolNames.contains(call.name)
+            let searchProvider = hub.webSearchProvider
             if mcpCall != nil || binding?.destination != nil || mutates || privateRead || outbound {
                 var explanation = privateRead ? "Результат получит внешний сервер модели.\n\n" : ""
                 if let destination = mcpCall?.destination {
                     explanation += "MCP · \(destination)\n\n"
                 } else if let server = binding?.declaration.server, let tool = binding?.declaration.remoteName {
                     explanation += "MCP · \(server.displayEndpoint) → \(tool)\n\n"
+                } else if call.name == "web_search" {
+                    explanation += "Запрос получит \(searchProvider.rawValue).\n\n"
                 } else if outbound { explanation += "Этот запрос будет отправлен в интернет.\n\n" }
                 if call.name == "fact_add", hub.facts.count == ToolHub.factLimit, let oldest = hub.facts.last {
                     explanation += "Память заполнена. Новый факт заменит «\(oldest.text)».\n\n"
@@ -1678,6 +1681,9 @@ final class ChatSession: ObservableObject {
                 try Task.checkCancellation()
                 guard approved else { throw ToolApprovalDenied() }
                 items[row].interruption = nil
+                if call.name == "web_search", searchProvider != hub.webSearchProvider {
+                    throw SuperGemError("Поисковая система изменилась. Подтвердите новый запрос.")
+                }
             }
             try Task.checkCancellation()
             let result: String

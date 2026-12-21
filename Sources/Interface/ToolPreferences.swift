@@ -55,15 +55,23 @@ struct ToolsPreferences: View {
             Section {
                 Toggle("Искать и читать ссылки", isOn: $hub.webEnabled)
                 if hub.webEnabled {
-                    LabeledContent("Поиск", value: hub.webSearchProvider)
-                    Toggle("Предпочитать русскоязычные сайты", isOn: $hub.preferRussianSearchDomains)
-                    SecretEditor(provider: "LangSearch", saved: hub.hasLangSearchKey, save: hub.setLangSearchKey)
-                    SecretEditor(provider: "Brave Search", saved: hub.hasBraveKey, save: hub.setBraveKey)
+                    Picker("Поиск", selection: $hub.webSearchProvider) {
+                        ForEach(hub.searchProviders, id: \.self) { provider in
+                            Text(provider.rawValue).tag(provider)
+                        }
+                    }
+                    if hub.webSearchProvider == .duckDuckGo || hub.webSearchProvider == .langSearch {
+                        Toggle("Предпочитать русскоязычные сайты", isOn: $hub.preferRussianSearchDomains)
+                    }
+                    DisclosureGroup("Ключи API") {
+                        SecretEditor(provider: "LangSearch", saved: hub.hasLangSearchKey, save: hub.setLangSearchKey)
+                        SecretEditor(provider: "Brave Search", saved: hub.hasBraveKey, save: hub.setBraveKey)
+                    }
                 }
             } header: {
                 Text("Интернет")
             } footer: {
-                Text("Без ключа поиск доступен в Википедии. Можно давать ссылки на открытые статьи. Ключи хранятся в Связке ключей macOS.")
+                Text("DuckDuckGo и Википедия работают без ключа. LangSearch и Brave Search появятся в списке после сохранения ключа в Связке ключей macOS.")
             }.disabled(!chat.toolsEnabled)
         }.formStyle(.grouped)
     }

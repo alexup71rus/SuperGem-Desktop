@@ -1,15 +1,27 @@
 import Foundation
 
+enum SearchProvider: String, Sendable {
+    case duckDuckGo = "DuckDuckGo"
+    case wikipedia = "Википедия онлайн"
+    case langSearch = "LangSearch"
+    case brave = "Brave Search"
+}
+
 enum PublicTools {
     private static let searchResultLimit = 5
 
-    static func search(_ query: String, langSearchKey: String?, braveKey: String?,
-                       preferRussianDomains: Bool) async throws -> String {
-        let provider: String
+    static func search(_ query: String, provider: SearchProvider, preferRussianDomains: Bool) async throws -> String {
         let results: [[String: String]]
         var domainFilter: String?
-        if let langSearchKey {
-            provider = "LangSearch"
+        switch provider {
+        case .duckDuckGo:
+            let url = try DuckDuckGoSearch.url(query, russian: preferRussianDomains && containsCyrillic(query))
+            let data = try await ToolHTTP.data(url, headers: ["Accept": "text/html"])
+            results = try DuckDuckGoSearch.parse(data).compactMap {
+                searchResult(url: $0.url.absoluteString, title: $0.title, snippet: $0.snippet)
+            }
+        case .langSearch:
+            guard let langSearchKey = ToolSecrets.get("langsearch") else { throw SuperGemError("Нет ключа LangSearch.") }
             let body = langSearchBody(query, preferRussianDomains: preferRussianDomains)
             let primary = try await langSearch(body, key: langSearchKey)
             if body["includeDomains"] != nil {
@@ -23,8 +35,8 @@ enum PublicTools {
             } else {
                 results = primary
             }
-        } else if let braveKey {
-            provider = "Brave Search"
+        case .brave:
+            guard let braveKey = ToolSecrets.get("brave") else { throw SuperGemError("Нет ключа Brave Search.") }
             let response = try await ToolHTTP.request("https://api.search.brave.com/res/v1/web/search",
                                              query: ["q": query, "count": String(searchResultLimit), "extra_snippets": "true"],
                                              headers: ["X-Subscription-Token": braveKey])
@@ -34,15 +46,14 @@ enum PublicTools {
                 searchResult(url: $0["url"], title: $0["title"], snippet: $0["description"],
                              passages: $0["extra_snippets"])
             }
-        } else {
-            provider = "Wikipedia"
+        case .wikipedia:
             let cyrillic = containsCyrillic(query)
             let primary = try await wikipedia(query, language: cyrillic ? "ru" : "en")
             results = primary.isEmpty ? try await wikipedia(query, language: cyrillic ? "en" : "ru") : primary
         }
         var seen = Set<String>()
         let unique = results.filter { item in item["url"].map { seen.insert($0).inserted } ?? false }
-        var payload: [String: Any] = ["provider": provider, "query": query, "results": Array(unique.prefix(searchResultLimit))]
+        var payload: [String: Any] = ["provider": provider.rawValue, "query": query, "results": Array(unique.prefix(searchResultLimit))]
         payload["domain_filter"] = domainFilter
         return try toolJSON(payload)
     }
@@ -182,6 +193,9 @@ enum ToolHTTP {
         }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let options = URLSessionConfiguration.ephemeral
+        options.urlCache = nil
+        options.httpCookieStorage = nil
+        options.urlCredentialStorage = nil
         options.timeoutIntervalForResource = 20
         let session = URLSession(configuration: options, delegate: ToolNoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
