@@ -147,7 +147,7 @@ struct DesktopCloudModelsSection: View {
                         Spacer(minLength: 6)
                         ModelFeatures(profile)
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.5))
+                            .foregroundStyle(selected ? Color.accentForeground : Color.secondary.opacity(0.5))
                             .font(.title3)
                     }
                     .contentShape(Rectangle()).padding(.vertical, 3)
@@ -209,7 +209,7 @@ private struct ProviderEditor: View {
                         removeKey = false
                         status = nil
                         if name.isEmpty { name = "OpenAI" }
-                    }.buttonStyle(.link)
+                    }.buttonStyle(AccentLinkStyle())
                 }
                 TextField("https://…/v1", text: baseInput)
                     .accessibilityIdentifier("cloudProviderBase")

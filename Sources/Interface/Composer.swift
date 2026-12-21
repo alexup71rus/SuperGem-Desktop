@@ -159,7 +159,7 @@ struct Composer: View {
                 if chat.draft.isEmpty {
                     Text(voice.listening ? "Слушаю…" : "Сообщение")
                         .font(.system(size: 15))
-                        .foregroundStyle(.tertiary).padding(.top, 2).allowsHitTesting(false)
+                        .foregroundStyle(.secondary).padding(.top, 2).allowsHitTesting(false)
                 }
             }
             .help("Return — отправить, Shift + Return — новая строка")
@@ -173,9 +173,9 @@ struct Composer: View {
             RoundButton("xmark", "Снять выбор", diameter: 18) { chat.selectedSkill = nil; chat.selectedGroup = nil }
         }
         .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(Color.accentColor)
+        .foregroundStyle(Color.accentForeground)
         .padding(.vertical, 3).padding(.leading, 10).padding(.trailing, 5)
-        .background(Color.accentColor.opacity(0.1), in: Capsule()).padding(.leading, 4)
+        .background(Color.accentForeground.opacity(0.1), in: Capsule()).padding(.leading, 4)
     }
 
     private var options: some View {
@@ -209,7 +209,10 @@ struct Composer: View {
         } label: {
             Group {
                 if workspace.reading { ProgressView().controlSize(.small) }
-                else { Image(systemName: "plus").font(.system(size: 17, weight: .medium)) }
+                else {
+                    Image(systemName: "plus").font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.accentForeground)
+                }
             }
             .frame(width: 32, height: 32)
             .background(quick ? Color.clear : Color.primary.opacity(0.05), in: Circle())
@@ -217,6 +220,7 @@ struct Composer: View {
         }
         .menuIndicator(.hidden)
         .menuStyle(.borderlessButton)
+        .tint(.accentForeground)
         .fixedSize()
         .frame(width: 32, height: 32)
         .disabled(workspace.blocked)
@@ -230,7 +234,7 @@ struct Composer: View {
             if quick && !voice.listening && voice.needsPermissionPrompt { app.showMain() }
             voice.toggle(in: workspace)
         }
-        .foregroundStyle(voice.listening ? Color.accentColor : .primary)
+        .foregroundStyle(voice.listening ? Color.accentForeground : .primary)
         .disabled(workspace.blocked && !voice.listening)
     }
 

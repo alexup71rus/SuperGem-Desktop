@@ -1,5 +1,32 @@
 import SwiftUI
 
+extension Color {
+    // macOS also uses the settings tint for unfilled buttons and picker labels.
+    static let accentForeground = adaptiveAccent(light: 0x0857AD, dark: 0x80C4FF)
+    static let reasoningForeground = adaptiveAccent(light: 0x5743AB, dark: 0xBCB1FF)
+    static let toolsForeground = adaptiveAccent(light: 0x006961, dark: 0x6CE1CF)
+
+    private static func adaptiveAccent(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+}
+
+// The native macOS link button can keep its system blue even with an explicit tint.
+struct AccentLinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(enabled ? Color.accentForeground : Color.secondary)
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .contentShape(Rectangle())
+    }
+}
+
 struct MaterialBackdrop: NSViewRepresentable {
     let material: NSVisualEffectView.Material
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -174,9 +201,9 @@ struct ModelFeatures: View {
     var body: some View {
         if vision || thinking || tools {
             HStack(spacing: 5) {
-                if vision { badge("Зрение", "eye", .blue) }
-                if thinking { badge("Рассуждения", "brain.head.profile", .indigo) }
-                if tools { badge("Инструменты", "wrench.and.screwdriver", .teal) }
+                if vision { badge("Зрение", "eye", .accentForeground) }
+                if thinking { badge("Рассуждения", "brain.head.profile", .reasoningForeground) }
+                if tools { badge("Инструменты", "wrench.and.screwdriver", .toolsForeground) }
             }.fixedSize()
         }
     }
@@ -266,7 +293,7 @@ struct ModelMenu: View {
         } label: {
             HStack(spacing: 6) {
                 if models.hasSelection {
-                    Image(systemName: models.isRemote ? "cloud" : "macbook").foregroundStyle(.secondary)
+                    Image(systemName: models.isRemote ? "cloud" : "macbook").foregroundStyle(Color.accentForeground)
                 }
                 Text(models.compactName)
                     .font(.system(size: quick ? 13 : 15, weight: .semibold))
@@ -277,6 +304,7 @@ struct ModelMenu: View {
             }.contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .tint(.accentForeground)
         .menuIndicator(.visible)
         .fixedSize(horizontal: false, vertical: true)
         .help(models.activeName)

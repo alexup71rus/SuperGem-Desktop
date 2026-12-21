@@ -199,8 +199,12 @@ struct DesktopSkillsSettings: View {
 
     private func skillDetails(_ skill: SkillInfo) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(skill.title, systemImage: skill.icon)
-                .font(.headline)
+            Label {
+                Text(skill.title)
+            } icon: {
+                Image(systemName: skill.icon).foregroundStyle(Color.accentForeground)
+            }
+            .font(.headline)
             Text(skill.summary)
                 .font(.callout)
                 .foregroundStyle(.secondary)

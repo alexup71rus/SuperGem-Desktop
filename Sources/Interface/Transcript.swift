@@ -107,6 +107,7 @@ private struct MessageRow: View {
                             .font(.system(size: quick ? 14 : 15)).lineSpacing(3)
                     } else {
                         AnswerText(text: item.text, quick: quick)
+                            .tint(.accentForeground)
                     }
                 }
                 ForEach(item.artifacts) { card in
@@ -122,6 +123,7 @@ private struct MessageRow: View {
                             ForEach(item.sources) { source in
                                 if ["https", "http"].contains(source.url.scheme?.lowercased()) {
                                     Link(source.title, destination: source.url).help(source.url.absoluteString)
+                                        .tint(.accentForeground)
                                 }
                             }
                             ForEach(item.references) { reference in
@@ -173,7 +175,7 @@ private struct ReasoningPanel: View {
                     if running {
                         ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: "sparkle.magnifyingglass").foregroundStyle(.indigo)
+                        Image(systemName: "sparkle.magnifyingglass").foregroundStyle(Color.reasoningForeground)
                     }
                     Text(running ? "Размышляю" : "Ход рассуждения").font(.callout.weight(.semibold))
                     if !running, let elapsed {

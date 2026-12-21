@@ -23,9 +23,13 @@ struct SourcesPreferences: View {
                             do { try sources.setEnabled($0, id: source.id) }
                             catch { problem = error.localizedDescription }
                         })) {
-                            Label(source.isLocal ? "Папка SuperGem" : source.name,
-                                  systemImage: source.kind == .folder ? "folder" : "doc.text")
-                                .lineLimit(1).truncationMode(.middle)
+                            Label {
+                                Text(source.isLocal ? "Папка SuperGem" : source.name)
+                                    .lineLimit(1).truncationMode(.middle)
+                            } icon: {
+                                Image(systemName: source.kind == .folder ? "folder" : "doc.text")
+                                    .foregroundStyle(Color.accentForeground)
+                            }
                         }.toggleStyle(.checkbox)
                         if sources.unavailable.contains(source.id) {
                             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help("Источник недоступен")

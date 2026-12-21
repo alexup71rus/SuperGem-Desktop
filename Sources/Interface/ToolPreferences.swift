@@ -125,7 +125,7 @@ struct FactsPreferences: View {
                 .overlay(alignment: .topLeading) {
                     if value.isEmpty {
                         Text("Что нужно запомнить?")
-                            .foregroundStyle(.tertiary).padding(.leading, 5)
+                            .foregroundStyle(.secondary).padding(.leading, 5)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -133,7 +133,7 @@ struct FactsPreferences: View {
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(writing ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: writing ? 2 : 1)
+                        .strokeBorder(writing ? Color.accentForeground : Color.secondary.opacity(0.25), lineWidth: writing ? 2 : 1)
                         .allowsHitTesting(false)
                 }
                 .accessibilityLabel("Что нужно запомнить?")

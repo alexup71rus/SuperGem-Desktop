@@ -14,7 +14,6 @@ struct DesktopChat: View {
                 .id(workspace.tab.id)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .tint(Color.accentColor)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             guard !files.isEmpty else { return false }
@@ -22,6 +21,20 @@ struct DesktopChat: View {
             return true
         }
     }
+}
+
+struct ChatTitleBarBackground: NSViewRepresentable {
+    final class DragView: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        // Hand the original press to AppKit before SwiftUI can delay it for gesture recognition.
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ nsView: DragView, context: Context) {}
 }
 
 private struct MainConversation: View {
@@ -48,6 +61,7 @@ private struct MainConversation: View {
                 RoundButton("slider.horizontal.3", "Параметры ответа") { app.openSettings(.generation) }
             }
             .padding(.horizontal, 15).frame(height: 50)
+            .background { ChatTitleBarBackground() }
             if empty {
                 Spacer(minLength: 10)
                 if models.hasSelection {
@@ -122,7 +136,7 @@ private struct Shortcuts: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: skill.icon).foregroundStyle(Color.accentColor)
+                        Image(systemName: skill.icon).foregroundStyle(Color.accentForeground)
                         Text(skill.title)
                     }
                     .font(.system(size: 12.5))

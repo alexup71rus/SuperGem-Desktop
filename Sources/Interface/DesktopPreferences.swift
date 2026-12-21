@@ -38,9 +38,13 @@ struct DesktopPreferences: View {
         NavigationSplitView {
             List(selection: $app.preferences) {
                 ForEach(PreferencesPage.allCases) { page in
-                    Label(page.rawValue, systemImage: page.icon)
-                        .padding(.vertical, 4)
-                        .tag(page)
+                    Label {
+                        Text(page.rawValue).foregroundStyle(Color(nsColor: .labelColor))
+                    } icon: {
+                        Image(systemName: page.icon).foregroundStyle(Color.accentForeground)
+                    }
+                    .padding(.vertical, 4)
+                    .tag(page)
                 }
             }
             .listStyle(.sidebar)
@@ -74,6 +78,7 @@ struct DesktopPreferences: View {
             .navigationTitle(app.preferences.rawValue)
         }
         .navigationSplitViewStyle(.balanced)
+        .tint(.accentForeground)
     }
 }
 

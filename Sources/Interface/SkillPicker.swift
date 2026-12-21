@@ -36,7 +36,7 @@ struct SkillPicker: View {
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: skill.icon).font(.system(size: 16)).frame(width: 20)
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(Color.accentForeground)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(skill.title).fontWeight(.medium)
                                             Text(available ? skill.summary : "Требуется доступ к серверу MCP")
@@ -63,7 +63,8 @@ struct SkillPicker: View {
             }
             Divider()
             HStack {
-                Button("Настроить навыки…") { dismiss(); app.openSettings(.skills) }.buttonStyle(.link)
+                Button("Настроить навыки…") { dismiss(); app.openSettings(.skills) }
+                    .buttonStyle(AccentLinkStyle())
                 Spacer()
                 Text("\(options.count)").foregroundStyle(.secondary).monospacedDigit()
             }.padding(12)

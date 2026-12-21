@@ -183,7 +183,7 @@ struct DesktopModelsSettings: View {
                 Spacer(minLength: 4)
                 ModelFeatures(model, installed: true, capabilities: catalog.installedCapabilities(model))
                 if selected && catalog.canUse(model) {
-                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityLabel("Выбрана")
+                    Image(systemName: "checkmark").foregroundStyle(Color.accentForeground).accessibilityLabel("Выбрана")
                 } else if catalog.canUse(model) {
                     Button("Выбрать") { catalog.selectLocal(model) }.controlSize(.small)
                 }
@@ -234,7 +234,8 @@ struct DesktopModelsSettings: View {
                         Button("Скачать модуль зрения" + (bundle.formattedProjectorSize.map { " · " + $0 } ?? "")) {
                             catalog.download(bundle)
                         }
-                        .buttonStyle(.link)
+                        .buttonStyle(AccentLinkStyle())
+                        .font(.callout)
                         .controlSize(.small)
                         .disabled(catalog.downloading != nil || catalog.importingFilename != nil)
                     }

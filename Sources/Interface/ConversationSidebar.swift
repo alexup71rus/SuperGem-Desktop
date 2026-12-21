@@ -17,6 +17,7 @@ struct ConversationSidebar: View {
                 RoundButton("square.and.pencil", "Новый чат  ⌘N") { app.startChat() }
                     .disabled(workspace.blocked)
             }.frame(height: 49).padding(.trailing, 11)
+            .background { ChatTitleBarBackground() }
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Поиск чатов", text: $query).textFieldStyle(.plain)
