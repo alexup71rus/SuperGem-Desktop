@@ -138,19 +138,17 @@ private struct Shortcuts: View {
 }
 
 struct QuickChat: View {
-    @EnvironmentObject private var app: ApplicationController
     @ObservedObject var workspace: DesktopWorkspace
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         QuickContent(workspace: workspace, chat: workspace.chat)
             .id(workspace.tab.id)
-            .padding(12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.65))
-            .background(MaterialBackdrop(material: .popover))
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(.primary.opacity(0.15)))
+            .padding(.horizontal, QuickPanelLayout.side)
+            .padding(.top, QuickPanelLayout.top)
+            .padding(.bottom, QuickPanelLayout.bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .modifier(QuickSurface(solid: reduceTransparency))
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter(\.isFileURL)
                 guard !files.isEmpty else { return false }
@@ -160,13 +158,30 @@ struct QuickChat: View {
     }
 }
 
+private struct QuickSurface: ViewModifier {
+    let solid: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        if #available(macOS 26, *), !solid {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(Color(nsColor: .windowBackgroundColor).opacity(solid ? 1 : 0.65))
+                .background(MaterialBackdrop(material: .popover))
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(.primary.opacity(0.15)))
+        }
+    }
+}
+
 private struct QuickContent: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var workspace: DesktopWorkspace
     @ObservedObject var chat: ChatSession
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: QuickPanelLayout.gap) {
             HStack(spacing: 6) {
                 if chat.items.isEmpty {
                     RoundButton("gearshape", "Настройки") { app.openSettings(app.preferences) }
@@ -182,17 +197,21 @@ private struct QuickContent: View {
                 Spacer(minLength: 4)
                 RoundButton("arrow.up.left.and.arrow.down.right", "Открыть полное окно") { app.showMain() }
                     .accessibilityIdentifier("OpenMain")
-            }.frame(height: 38).padding(.horizontal, 3)
+            }.frame(height: QuickPanelLayout.header).padding(.horizontal, 3)
             if !chat.items.isEmpty {
                 Transcript(chat: chat, quick: true)
-                if let approval = chat.approval { ApprovalBar(approval: approval, chat: chat) }
             }
-            Notice(workspace: workspace, chat: chat)
-                .onChange(of: workspace.message ?? chat.error, initial: true) { _, value in
-                    app.quickNotice = value != nil
-                    app.resizePanel()
+            VStack(spacing: 8) {
+                if let approval = chat.approval { ApprovalBar(approval: approval, chat: chat) }
+                if workspace.message != nil || chat.error != nil {
+                    Notice(workspace: workspace, chat: chat)
                 }
-            Composer(workspace: workspace, chat: chat, models: workspace.models, voice: app.voice, quick: true)
+                Composer(workspace: workspace, chat: chat, models: workspace.models, voice: app.voice, quick: true)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                app.fitQuickControls(height)
+            }
         }
     }
 }

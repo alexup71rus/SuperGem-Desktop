@@ -12,6 +12,23 @@ enum DesktopPaths {
 }
 
 enum DesktopCompute {
+    enum Mode: String, CaseIterable, Sendable {
+        case cpu = "CPU"
+        case gpu = "GPU"
+
+        var usesGPU: Bool { self == .gpu }
+    }
+
+    private static let modePreferencePrefix = "local.compute."
+
+    static func mode(for modelID: String, defaults: UserDefaults = .standard) -> Mode {
+        defaults.string(forKey: modePreferencePrefix + modelID).flatMap(Mode.init(rawValue:)) ?? .cpu
+    }
+
+    static func setMode(_ mode: Mode, for modelID: String, defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: modePreferencePrefix + modelID)
+    }
+
     static let maximum = max(1, ProcessInfo.processInfo.activeProcessorCount)
     static let defaultThreads = min(8, maximum)
     static let preference = "local.cpuThreads"

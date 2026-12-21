@@ -7,8 +7,8 @@
     <key>CFBundleExecutable</key><string>SuperGemDesktop</string>
     <key>CFBundleIdentifier</key><string>com.khodyrev.supergemdesktop</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.1.1</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleDevelopmentRegion</key><string>ru</string>
     <key>CFBundleLocalizations</key><array><string>ru</string></array>
@@ -20,7 +20,7 @@
     <key>NSMicrophoneUsageDescription</key><string>Микрофон нужен для диктовки сообщений. Запись начинается по нажатию на микрофон.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Речь преобразуется в текст сообщения на этом Mac.</string>
     <key>NSRemindersFullAccessUsageDescription</key><string>Навык «Напоминания» читает и меняет напоминания SuperGem по вашему запросу.</string>
-    <key>NSLocalNetworkUsageDescription</key><string>SuperGem подключается к указанным вами локальным серверам моделей и MCP.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>SuperGem подключается к выбранным серверам и по вашему запросу принимает вызовы модели с других устройств в локальной сети.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

@@ -14,8 +14,8 @@ func runDesktopModelSmoke() async throws {
         try? FileManager.default.removeItem(at: scratch)
     }
 
-    var storedKey: String?
-    let credential = ProviderCredential(read: { storedKey }, write: { storedKey = $0 })
+    var keys: [String: String] = [:]
+    let credential = ProviderCredential(read: { keys[$0] }, write: { keys[$1] = $0 })
     let weight = scratch.appendingPathComponent("Synthetic Qwen.gguf")
     let projector = scratch.appendingPathComponent("Synthetic mmproj.gguf")
     let mismatched = scratch.appendingPathComponent("Mismatched.gguf")
@@ -102,7 +102,7 @@ func runDesktopModelSmoke() async throws {
     try afterMove.saveProvider(profile, newKey: "synthetic-key-sentinel")
     try expectModel(afterMove.providerConfigured && afterMove.hasProviderKey && !afterMove.isRemote,
                     "Saving the credential does not select cloud generation")
-    try expectModel(defaults.data(forKey: "remoteProfile").flatMap { String(data: $0, encoding: .utf8) }?
+    try expectModel(defaults.data(forKey: "savedCloudProviders").flatMap { String(data: $0, encoding: .utf8) }?
         .contains("synthetic-key-sentinel") == false, "Profile defaults do not contain the Keychain secret")
     try afterMove.selectRemote(profile)
     try expectModel(afterMove.isRemote, "A configured model can be explicitly selected")
@@ -111,7 +111,7 @@ func runDesktopModelSmoke() async throws {
                     "Explicit cloud selection survives restart")
     profile.base = "http://localhost:9001/v1"
     try providerReload.saveProvider(profile, newKey: nil)
-    try expectModel(storedKey == nil && !providerReload.isRemote, "Changing endpoints clears the old credential and selection")
+    try expectModel(keys.isEmpty && !providerReload.isRemote, "Changing endpoints clears the old credential and selection")
 
     let known = ModelFile.gigaChatLightning.last
     try expectModel(known?.family == .gigachat && known?.isLiteRT == false,

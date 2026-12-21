@@ -27,6 +27,44 @@ struct Prism: View {
     }
 }
 
+struct RemovalStyle: ButtonStyle {
+    var compact = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let tint = enabled ? Color.red : Color.secondary
+        configuration.label
+            .font(.callout.weight(.medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(tint)
+            .tint(tint)
+            .padding(.horizontal, compact ? 0 : 13)
+            .frame(width: compact ? 28 : nil, height: compact ? 28 : 32)
+            .background(tint.opacity(enabled ? (configuration.isPressed ? 0.21 : 0.11) : 0.055),
+                        in: RoundedRectangle(cornerRadius: compact ? 14 : 9))
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.66)
+    }
+}
+
+struct RemoveButton: View {
+    let label: String
+    let action: () -> Void
+
+    init(_ label: String, action: @escaping () -> Void) {
+        self.label = label
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Image(systemName: "trash").font(.system(size: 13, weight: .medium))
+        }
+        .buttonStyle(RemovalStyle(compact: true))
+        .help(label + "…")
+        .accessibilityLabel(label)
+    }
+}
+
 struct RoundButton: View {
     let icon: String
     let label: String
@@ -79,7 +117,7 @@ extension ToolGroup {
         case .kiwix: "books.vertical"
         case .web: "globe"
         case .files: "folder"
-        case .facts: "brain"
+        case .facts: "brain.head.profile"
         case .mcp: "cable.connector"
         }
     }
@@ -109,6 +147,50 @@ extension SkillInfo {
     }
 }
 
+struct ModelFeatures: View {
+    let vision: Bool
+    let thinking: Bool
+    let tools: Bool
+
+    init(_ model: ModelFile, installed: Bool, capabilities: ModelCapabilities?) {
+        if installed {
+            vision = capabilities?.vision == true
+            thinking = (capabilities?.thinking ?? .none) != .none
+        } else {
+            vision = model.projector != nil
+            thinking = ModelFile.featured.contains {
+                $0.id == model.id && [.lfm3, .gemma4, .qwen3, .qwen35].contains($0.family)
+            }
+        }
+        tools = false
+    }
+
+    init(_ profile: RemoteProfile) {
+        vision = profile.vision
+        thinking = profile.thinkingSupport != .none
+        tools = profile.tools
+    }
+
+    var body: some View {
+        if vision || thinking || tools {
+            HStack(spacing: 5) {
+                if vision { badge("Зрение", "eye", .blue) }
+                if thinking { badge("Рассуждения", "brain.head.profile", .indigo) }
+                if tools { badge("Инструменты", "wrench.and.screwdriver", .teal) }
+            }.fixedSize()
+        }
+    }
+
+    private func badge(_ title: String, _ symbol: String, _ tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 24, height: 24)
+            .background(tint.opacity(0.13), in: Circle())
+            .help(title).accessibilityLabel(title)
+    }
+}
+
 struct ModelMenu: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var models: ModelCatalog
@@ -127,17 +209,41 @@ struct ModelMenu: View {
                         }
                         .disabled(!models.canUse(model) || chat.busy)
                     }
+                    if let model = models.current {
+                        let mode = chat.computeMode(for: model)
+                        Menu("Вычисления · \(mode.rawValue)") {
+                            Picker("Вычисления", selection: Binding(
+                                get: { chat.computeMode(for: model) },
+                                set: { chat.setComputeMode($0, for: model) }
+                            )) {
+                                ForEach(DesktopCompute.Mode.allCases, id: \.self) { item in
+                                    Text(item.rawValue).tag(item)
+                                }
+                            }.pickerStyle(.inline)
+                        }.disabled(chat.localGenerationActive)
+                    }
                 }
             }
-            if models.providerConfigured {
-                Section("Сервер") {
-                    let profiles = models.cloudModels.isEmpty ? [models.remoteProfile] : models.cloudModels
-                    ForEach(profiles, id: \.model) { profile in
-                        Button {
-                            do { try models.selectRemote(profile) }
-                            catch { chat.error = error.localizedDescription }
+            if !models.providers.isEmpty {
+                Section("Облако") {
+                    ForEach(models.providers) { provider in
+                        Menu {
+                            if provider.chatModels.isEmpty {
+                                Text("Список моделей пуст")
+                            } else {
+                                ForEach(provider.chatModels, id: \.model) { profile in
+                                    let selected = models.isRemote && models.activeProviderID == provider.id
+                                        && models.remoteProfile.model == profile.model
+                                    Button {
+                                        do { try models.selectRemote(profile, providerID: provider.id) }
+                                        catch { chat.error = error.localizedDescription }
+                                    } label: {
+                                        Label(profile.displayName, systemImage: selected ? "checkmark" : "cloud")
+                                    }
+                                }
+                            }
                         } label: {
-                            Label(profile.displayName, systemImage: models.isRemote && models.remoteProfile.model == profile.model ? "checkmark" : "cloud")
+                            Label(provider.name, systemImage: models.isRemote && models.activeProviderID == provider.id ? "checkmark" : "cloud")
                         }
                         .disabled(chat.busy)
                     }
@@ -159,7 +265,9 @@ struct ModelMenu: View {
             Button("Параметры ответа…") { app.openSettings(.generation) }
         } label: {
             HStack(spacing: 6) {
-                if models.isRemote { Image(systemName: "cloud") }
+                if models.hasSelection {
+                    Image(systemName: models.isRemote ? "cloud" : "macbook").foregroundStyle(.secondary)
+                }
                 Text(models.compactName)
                     .font(.system(size: quick ? 13 : 15, weight: .semibold))
                     .truncationMode(.middle).lineLimit(1)

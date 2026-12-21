@@ -14,7 +14,11 @@ struct GenerationSettings: Codable, Equatable, Sendable {
     }
 
     static func key(fileID: String, remote: RemoteProfile?) -> String {
-        let identity = remote.map { $0.base + "\n" + $0.model } ?? fileID
+        let identity = remote.map { profile in
+            let model = profile.base + "\n" + profile.model
+            guard profile.usesLegacyGenerationSettings != true, let id = profile.providerID else { return model }
+            return id.uuidString + "\n" + model
+        } ?? fileID
         return "generation." + SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -40,6 +44,7 @@ struct GenerationRequest {
     let settings: GenerationSettings
     let capabilities: ModelCapabilities
     var adapter: LocalAdapter? = nil
+    var compute: DesktopCompute.Mode = .cpu
 
     var limit: Int { settings.effectiveLimit(capabilities) }
     var thinking: Bool {

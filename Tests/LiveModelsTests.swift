@@ -1,9 +1,53 @@
 import AppKit
+import Metal
 import XCTest
 @testable import SuperGemDesktop
 
 /// Opt in with an absolute path to the model library. No network, downloads or personal chat state.
 final class LiveModelsTests: XCTestCase {
+    @MainActor func testSwitchComputeOnLoadedModel() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SUPERGEM_TEST_METAL"], path.hasPrefix("/") else {
+            throw XCTSkip("Set SUPERGEM_TEST_METAL to test switching backends on a local GGUF")
+        }
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let file = try XCTUnwrap(ModelFile.knownModels.filter { $0.weight.isInstalled(in: directory) }
+            .min { $0.size < $1.size })
+        let fixture = try ChatFixture(weights: [file.weight.localURL(in: directory), file.projectorURL(in: directory)].compactMap { $0 })
+        defer { fixture.close() }
+        let engine = LocalEngine()
+        fixture.models.selectLocal(file)
+        try await fixture.wait { !fixture.models.checkingModel }
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let baseline = device.currentAllocatedSize
+        let session = fixture.session(engine)
+        session.settings.temperature = 0
+        session.toolsEnabled = false
+        var gpuSize = 0
+        for (index, mode) in [DesktopCompute.Mode.cpu, .gpu, .cpu].enumerated() {
+            session.setComputeMode(mode, for: file)
+            session.draft = "Сколько будет \(index + 2) + 1? Ответь цифрой."
+            session.send()
+            try await fixture.wait(seconds: 140) { !session.busy }
+            let reply = try XCTUnwrap(session.items.last)
+            let loads = await engine.weightLoadCount
+            let bytes = device.currentAllocatedSize
+            print("Live \(file.displayName) · \(mode.rawValue) · Metal \(bytes) B · loads \(loads) · \(reply.text.prefix(50))")
+            XCTAssertNil(session.error, session.error ?? "")
+            XCTAssertNil(reply.problem, reply.problem ?? "")
+            XCTAssertFalse(reply.user)
+            XCTAssertFalse(reply.text.isEmpty)
+            XCTAssertEqual(loads, index + 1)
+            XCTAssertEqual(session.items.count, 2 * (index + 1))
+            if mode == .gpu {
+                gpuSize = bytes
+                XCTAssertGreaterThan(gpuSize, baseline)
+            } else if index > 0 {
+                XCTAssertLessThan(bytes, gpuSize)
+            }
+        }
+        await engine.unload()
+    }
+
     @MainActor func testInstalledGGUF() async throws {
         guard let path = ProcessInfo.processInfo.environment["SUPERGEM_TEST_MODELS"], path.hasPrefix("/") else {
             throw XCTSkip("Set SUPERGEM_TEST_MODELS to test local inference")
@@ -24,6 +68,10 @@ final class LiveModelsTests: XCTestCase {
             XCTAssertEqual(models.current?.id, model.id, model.displayName)
             guard models.current?.id == model.id else { continue }
             let chat = fixture.session(engine, history: model.id)
+            if ProcessInfo.processInfo.environment["SUPERGEM_TEST_GPU"] == "1" {
+                chat.setComputeMode(.gpu, for: model)
+                XCTAssertEqual(chat.computeMode(for: model), .gpu)
+            }
             chat.settings.temperature = 0
             chat.toolsEnabled = false
 
@@ -39,7 +87,7 @@ final class LiveModelsTests: XCTestCase {
                 } catch { chat.stop(); throw error }
                 let reply = try XCTUnwrap(chat.items.last)
                 let reuse = await engine.reusedTokenCount
-                print("Live \(model.displayName) · \(DesktopCompute.threads) threads · \(start.duration(to: .now)) · reused \(reuse) · \(reply.activities.map(\.name)) · \(reply.text.prefix(180))")
+                print("Live \(model.displayName) · \(chat.computeMode(for: model).rawValue) · \(DesktopCompute.threads) threads · \(start.duration(to: .now)) · reused \(reuse) · \(reply.activities.map(\.name)) · \(reply.text.prefix(180))")
                 XCTAssertNil(chat.error, chat.error ?? "")
                 XCTAssertFalse(reply.user)
                 XCTAssertNil(reply.problem, reply.problem ?? "")

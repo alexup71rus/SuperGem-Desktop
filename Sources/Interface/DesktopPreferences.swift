@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 enum PreferencesPage: String, CaseIterable, Identifiable {
     case models = "Модели"
+    case server = "Локальный сервер"
     case generation = "Генерация"
     case skills = "Навыки"
     case mcp = "Серверы MCP"
@@ -16,11 +17,12 @@ enum PreferencesPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .models: "cpu"
+        case .server: "server.rack"
         case .generation: "slider.horizontal.3"
-        case .skills: "square.grid.2x2"
+        case .skills: "square.stack.3d.up"
         case .mcp: "cable.connector"
         case .tools: "wrench.and.screwdriver"
-        case .facts: "brain"
+        case .facts: "brain.head.profile"
         case .documents: "folder"
         case .kiwix: "books.vertical"
         case .about: "info.circle"
@@ -33,7 +35,7 @@ struct DesktopPreferences: View {
     @ObservedObject var workspace: DesktopWorkspace
 
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView {
             List(selection: $app.preferences) {
                 ForEach(PreferencesPage.allCases) { page in
                     Label(page.rawValue, systemImage: page.icon)
@@ -41,11 +43,11 @@ struct DesktopPreferences: View {
                         .tag(page)
                 }
             }
-            .listStyle(.sidebar).frame(width: 191)
-            Divider()
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 186, ideal: 204, max: 258)
+            .navigationTitle("Настройки")
+        } detail: {
             VStack(spacing: 0) {
-                Text(app.preferences.rawValue).font(.system(size: 20, weight: .semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.top, 19)
                 if workspace.generating && app.preferences == .models {
                     Text("Менять модели можно после завершения ответа.").foregroundStyle(.secondary).padding(.top, 8)
                 }
@@ -53,6 +55,8 @@ struct DesktopPreferences: View {
                     switch app.preferences {
                     case .models:
                         DesktopModelsSettings(catalog: workspace.models).disabled(workspace.generating)
+                    case .server:
+                        LocalServerSettings(server: app.localServer, catalog: workspace.models)
                     case .generation:
                         GenerationPreferences(chat: workspace.chat, models: workspace.models)
                     case .skills: DesktopSkillsSettings(skills: workspace.skills)
@@ -66,8 +70,10 @@ struct DesktopPreferences: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(app.preferences)
-            }.background(Color(nsColor: .windowBackgroundColor))
+            }
+            .navigationTitle(app.preferences.rawValue)
         }
+        .navigationSplitViewStyle(.balanced)
     }
 }
 

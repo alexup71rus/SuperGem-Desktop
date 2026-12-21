@@ -21,6 +21,65 @@ actor ScriptedEngine: ChatInference {
 }
 
 final class SessionTests: XCTestCase {
+    @MainActor func testSwitchImmediatelyAfterInterruptedResponse() async throws {
+        let data = try ChatFixture()
+        defer { data.close() }
+        let directory = data.root.appending(path: "chat")
+        let snapshot = ChatSnapshot(items: [ChatItem(user: true, text: "Вопрос"), ChatItem(user: false, text: "Начало")],
+                                    contextStart: 0, currentScope: "local", memory: ContextMemory(), usage: 5, generating: true)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ChatStore(directory: directory).save(snapshot, changedFrom: 0) { continuation.resume(with: $0) }
+        }
+        let session = data.session(ScriptedEngine([]))
+        XCTAssertEqual(session.items.last?.interruption, .closed)
+        try await session.pauseHistory(discarding: false)
+        let manifest = try Data(contentsOf: directory.appending(path: "Index.plist"))
+        let state = try PropertyListSerialization.propertyList(from: manifest, format: nil) as? [String: Any]
+        XCTAssertEqual(state?["generating"] as? Bool, false)
+        XCTAssertEqual(try ChatStore(directory: directory).load()?.items.last?.interruption, .closed)
+    }
+
+    @MainActor func testClearAllKeepsModelsAndMemoryAndCannotRestoreAnOldChat() async throws {
+        let data = try ChatFixture()
+        defer { data.close() }
+        try await data.withModel()
+        let selected = try XCTUnwrap(data.models.current)
+        try data.hub.saveFact(id: nil, text: "Отдельный факт")
+        let engine = ScriptedEngine([{ _, _ in Reply(text: "Один") }, { _, _ in Reply(text: "Два") }])
+        let app = data.workspace(engine)
+        app.chat.toolsEnabled = false
+        let first = app.chat
+        first.draft = "Первый"
+        app.submit()
+        try await data.wait { !first.busy }
+        await app.newChat()
+        app.chat.draft = "Незавершённое"
+        await app.newChat()
+        let second = app.chat
+        second.draft = "Второй"
+        app.submit()
+        await app.removeAllChats()
+        XCTAssertTrue(app.chat === second)
+        try await data.wait { !second.busy }
+        XCTAssertEqual(app.conversations.count, 3)
+        second.draft = "Остаток"
+        let oldIDs = Set(app.conversations.map(\.id))
+        let unrelated = data.root.appending(path: "conversations/README.txt")
+        try Data([42]).write(to: unrelated)
+        await app.removeAllChats()
+        await first.saveForBackground()
+        await second.saveForBackground()
+        XCTAssertNil(app.message)
+        XCTAssertFalse(oldIDs.contains(app.tab.id))
+        XCTAssertTrue(app.conversations.isEmpty)
+        XCTAssertTrue(app.chat.items.isEmpty && app.chat.draft.isEmpty)
+        XCTAssertTrue(data.workspace(engine).conversations.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([42]))
+        XCTAssertEqual(data.hub.facts.count, 1)
+        XCTAssertEqual(app.models.current?.id, selected.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: selected.localURL.path))
+    }
+
     @MainActor func testSwitchPreservesHistoryAndDrafts() async throws {
         let data = try ChatFixture()
         defer { data.close() }

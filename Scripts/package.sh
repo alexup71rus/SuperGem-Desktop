@@ -9,7 +9,12 @@ case "$configuration" in
 esac
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 ./Scripts/bootstrap.sh
-swift build -c "$configuration" -j "${JOBS:-5}"
+# Swift Build can link the executable with the deployment target as its SDK,
+# putting AppKit in compatibility mode. Pass the real SDK to the linker.
+minimum=$(plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
+sdk=$(xcrun --sdk macosx --show-sdk-version)
+swift build -c "$configuration" -j "${JOBS:-5}" --sdk "$SDKROOT" \
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$minimum" -Xlinker "$sdk"
 bin=$(swift build -c "$configuration" --show-bin-path)
 app=".build/$name.app"
 stage=$(mktemp -d .build/bundle.XXXXXX)

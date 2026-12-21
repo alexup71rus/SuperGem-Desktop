@@ -52,6 +52,7 @@ struct Composer: View {
                 HStack(alignment: .bottom, spacing: 6) {
                     options
                     editor.padding(.vertical, 5)
+                    thinkingControl
                     microphone
                     control
                 }
@@ -61,10 +62,10 @@ struct Composer: View {
                     options
                     if chat.toolsEnabled {
                         Button { picking.toggle() } label: {
-                            Label("Навыки", systemImage: "square.grid.2x2")
+                            Label("Навыки", systemImage: "square.stack.3d.up")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .padding(.horizontal, 10).frame(height: 29)
-                                .background(.primary.opacity(0.05), in: Capsule())
+                                .background(.indigo.opacity(0.075), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(workspace.blocked)
@@ -74,22 +75,18 @@ struct Composer: View {
                                 .environmentObject(app)
                         }
                     } else {
-                        Button("Инструменты выключены") { chat.toolsEnabled = true }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).font(.caption)
-                    }
-                    if chat.capabilities.thinking == .toggle {
-                        Button { chat.settings.thinking.toggle() } label: {
-                            Image(systemName: "lightbulb")
-                                .symbolVariant(chat.settings.thinking ? .fill : .none)
-                                .foregroundStyle(chat.settings.thinking ? Color.accentColor : .secondary)
-                                .font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28)
-                                .background(chat.settings.thinking ? Color.accentColor.opacity(0.1) : .clear, in: Circle())
+                        Button { chat.toolsEnabled = true } label: {
+                            Label("Выкл.", systemImage: "slash.circle")
+                                .font(.callout.weight(.medium))
+                                .padding(.horizontal, 10).frame(height: 29)
+                                .background(.secondary.opacity(0.07), in: Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .help(chat.settings.thinking ? "Отключить рассуждения" : "Включить рассуждения")
-                        .accessibilityLabel("Рассуждения")
-                        .accessibilityValue(chat.settings.thinking ? "Включены" : "Выключены")
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .disabled(workspace.blocked)
+                        .help("Включить инструменты")
+                        .accessibilityLabel("Включить инструменты")
                     }
+                    thinkingControl
                     Spacer(minLength: 2)
                     if chat.usage > 0 {
                         ContextGauge(usage: chat.usage, limit: chat.contextLimit, compactions: chat.memory.compressions)
@@ -112,9 +109,45 @@ struct Composer: View {
             case .failure(let error): workspace.message = error.localizedDescription
             }
         }
-        .onChange(of: height, initial: true) { _, value in
-            if quick { app.quickEditorHeight = value; app.resizePanel() }
+    }
+
+    @ViewBuilder private var thinkingControl: some View {
+        switch chat.capabilities.thinking {
+        case .toggle:
+            Button { chat.settings.thinking.toggle() } label: { thinkingIcon(enabled: chat.settings.thinking) }
+                .buttonStyle(.plain)
+                .help(chat.settings.thinking ? "Отключить рассуждения" : "Включить рассуждения")
+                .accessibilityLabel("Рассуждения")
+                .accessibilityValue(chat.settings.thinking ? "Включены" : "Выключены")
+                .accessibilityIdentifier("ThinkingToggle")
+        case .effort:
+            Menu {
+                Picker("Усилие", selection: $chat.settings.effort) {
+                    ForEach(models.remoteProfile.reasoningLevels, id: \.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.inline)
+            } label: {
+                thinkingIcon(enabled: chat.settings.effort != .none && chat.settings.effort != .automatic)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Усилие рассуждений · \(chat.settings.effort.title)")
+            .accessibilityLabel("Усилие рассуждений")
+            .accessibilityValue(chat.settings.effort.title)
+        case .always:
+            thinkingIcon(enabled: true)
+                .help("Рассуждения всегда включены для этой модели")
+                .accessibilityLabel("Рассуждения всегда включены")
+        case .none:
+            EmptyView()
         }
+    }
+
+    private func thinkingIcon(enabled: Bool) -> some View {
+        Image(systemName: "brain.head.profile")
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: quick ? 32 : 30, height: quick ? 32 : 30)
+            .foregroundStyle(enabled ? Color.white : .secondary)
+            .background(enabled ? Color.indigo : Color.secondary.opacity(0.07), in: Circle())
+            .contentShape(Circle())
     }
 
     private var editor: some View {
@@ -150,7 +183,7 @@ struct Composer: View {
             Button { adding = true } label: { Label("Прикрепить файл…", systemImage: "paperclip") }
             if chat.toolsEnabled {
                 if quick {
-                    Menu("Навыки", systemImage: "square.grid.2x2") {
+                    Menu("Навыки", systemImage: "square.stack.3d.up") {
                         ForEach(chat.availableSkills) { skill in
                             Button { chat.selectedSkill = skill.id; chat.selectedGroup = nil; workspace.focus += 1 } label: {
                                 Label(skill.title, systemImage: skill.icon)

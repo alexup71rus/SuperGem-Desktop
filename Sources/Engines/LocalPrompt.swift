@@ -2,7 +2,7 @@ import Foundation
 
 enum LocalEngineError: LocalizedError {
     case load, unsupported, context, promptTooLong, generation, invalidToolCall, emptyReply, missingProjector, invalidProjector, invalidImage
-    case invalidToolArguments(String)
+    case metalUnavailable, invalidToolArguments(String)
 
     static func unavailableTool(_ name: String, tools: [ToolSpec]) -> Self {
         // Only echo an identifier, never arbitrary generated text in a system message.
@@ -17,6 +17,7 @@ enum LocalEngineError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .metalUnavailable: "Metal недоступен. Выберите CPU в меню модели."
         case .load: "Не удалось загрузить модель. Проверьте файл GGUF и доступную память."
         case .unsupported: "Архитектура модели не поддерживается локальным движком."
         case .context: "Не удалось выделить память для локального контекста."

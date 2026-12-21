@@ -92,7 +92,7 @@ struct KnowledgePreferences: View {
                             }
                         }.toggleStyle(.checkbox)
                         Spacer()
-                        RoundButton("trash", "Удалить архив") { deleting = archive }
+                        RemoveButton("Удалить архив") { deleting = archive }
                     }
                 }
                 if store.busy {

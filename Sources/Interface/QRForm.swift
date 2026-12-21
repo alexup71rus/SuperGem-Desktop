@@ -32,14 +32,15 @@ struct QRForm: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Picker("Тип", selection: $mode) {
-                Text("Ссылка").tag(QRSeed.Kind.url)
-                Text("Текст").tag(QRSeed.Kind.text)
-                Text("Wi-Fi").tag(QRSeed.Kind.wifi)
-                Text("Контакт").tag(QRSeed.Kind.contact)
-                Text("Сканер").tag(QRSeed.Kind.scan)
+            ChoiceBar(title: "Тип", choices: QRSeed.Kind.allCases, selection: $mode, compact: true) { kind in
+                switch kind {
+                case .url: Text("Ссылка")
+                case .text: Text("Текст")
+                case .wifi: Text("Wi-Fi")
+                case .contact: Text("Контакт")
+                case .scan: Text("Сканер")
+                }
             }
-            .labelsHidden().pickerStyle(.segmented)
             if mode == .scan {
                 Button("Открыть изображение…") { importing = true }
                 if let problem { Text(problem).foregroundStyle(.secondary) }

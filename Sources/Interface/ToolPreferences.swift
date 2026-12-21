@@ -112,8 +112,56 @@ struct FactsPreferences: View {
     @State private var editing: UUID?
     @State private var removing: PersonalFact?
     @State private var problem: String?
+    @FocusState private var writing: Bool
+
+    private var factEditor: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            TextEditor(text: $value)
+                .focused($writing)
+                .font(.body)
+                .multilineTextAlignment(.leading)
+                .scrollContentBackground(.hidden)
+                .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+                .overlay(alignment: .topLeading) {
+                    if value.isEmpty {
+                        Text("Что нужно запомнить?")
+                            .foregroundStyle(.tertiary).padding(.leading, 5)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .padding(8)
+                .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(writing ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: writing ? 2 : 1)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityLabel("Что нужно запомнить?")
+                .accessibilityIdentifier("FactEditor")
+            HStack {
+                Text("\(value.count) / 400")
+                    .monospacedDigit().foregroundStyle(value.count > 400 ? Color.red : Color.secondary)
+                Spacer()
+                if editing != nil { Button("Отмена") { clear() } }
+                Button("Сохранить") {
+                    do { try hub.saveFact(id: editing, text: value); clear() }
+                    catch { problem = error.localizedDescription }
+                }
+                .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.count > 400)
+                .accessibilityIdentifier("SaveFact")
+            }
+        }
+        .padding(.vertical, 4)
+        .id("fact-editor")
+    }
 
     var body: some View {
+        ScrollViewReader { reader in
+            facts(reader)
+        }
+    }
+
+    private func facts(_ reader: ScrollViewProxy) -> some View {
         Form {
             Section {
                 Toggle("Искать и сохранять факты", isOn: $hub.factsEnabled)
@@ -121,17 +169,7 @@ struct FactsPreferences: View {
                 Text("Факты доступны во всех чатах. Изменения из чата требуют разрешения.")
             }
             Section(editing == nil ? "Новый факт" : "Редактирование") {
-                TextField("Что нужно запомнить?", text: $value, axis: .vertical)
-                    .lineLimit(2...7).textFieldStyle(.roundedBorder)
-                HStack {
-                    Text("\(value.count) / 400").foregroundStyle(.secondary)
-                    Spacer()
-                    if editing != nil { Button("Отмена") { clear() } }
-                    Button("Сохранить") {
-                        do { try hub.saveFact(id: editing, text: value); clear() }
-                        catch { problem = error.localizedDescription }
-                    }.disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || value.count > 400)
-                }
+                factEditor
                 if let problem { Text(problem).foregroundStyle(.red) }
                 if editing == nil, hub.facts.count == ToolHub.factLimit {
                     Text("Память заполнена. Новый факт заменит самый старый.").foregroundStyle(.secondary)
@@ -142,8 +180,14 @@ struct FactsPreferences: View {
                     HStack {
                         Text(fact.text).textSelection(.enabled)
                         Spacer()
-                        RoundButton("pencil", "Изменить") { editing = fact.id; value = fact.text }
-                        RoundButton("trash", "Удалить") { removing = fact }
+                        RoundButton("pencil", "Изменить") {
+                            problem = nil
+                            editing = fact.id
+                            value = fact.text
+                            reader.scrollTo("fact-editor", anchor: .center)
+                            writing = true
+                        }
+                        RemoveButton("Удалить факт") { removing = fact }
                     }
                 }
             }

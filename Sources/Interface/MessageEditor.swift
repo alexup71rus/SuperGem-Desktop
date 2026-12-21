@@ -56,8 +56,10 @@ struct MessageEditor: NSViewRepresentable {
         }
 
         override func setFrameSize(_ newSize: NSSize) {
-            let changed = newSize.width != frame.width
-            super.setFrameSize(newSize)
+            var size = newSize
+            if let width = enclosingScrollView?.contentSize.width, width > 0 { size.width = width }
+            let changed = size.width != frame.width
+            super.setFrameSize(size)
             if changed { (delegate as? Coordinator)?.measure(self) }
         }
     }
@@ -78,7 +80,8 @@ struct MessageEditor: NSViewRepresentable {
             DispatchQueue.main.async { [weak self, weak editor] in
                 guard let self, let editor, let layout = editor.layoutManager, let container = editor.textContainer else { return }
                 layout.ensureLayout(for: container)
-                let height = min(self.owner.maximumHeight, max(23, ceil(layout.usedRect(for: container).height) + 4))
+                let bottom = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+                let height = min(self.owner.maximumHeight, max(23, ceil(bottom) + editor.textContainerInset.height * 2))
                 if self.owner.height != height { self.owner.height = height }
             }
         }
@@ -87,19 +90,20 @@ struct MessageEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let view = NSScrollView()
+        let frame = NSRect(x: 0, y: 0, width: 280, height: 23)
+        let view = NSScrollView(frame: frame)
         view.borderType = .noBorder
         view.drawsBackground = false
         view.hasVerticalScroller = true
         view.autohidesScrollers = true
         view.scrollerStyle = .overlay
-        let editor = Editor(frame: .init(x: 0, y: 0, width: 280, height: 23))
+        let editor = Editor(frame: frame)
         editor.minSize = .init(width: 0, height: 23)
         editor.maxSize = .init(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = .width
-        editor.textContainer?.containerSize = .init(width: 280, height: CGFloat.greatestFiniteMagnitude)
+        editor.textContainer?.containerSize = .init(width: frame.width, height: CGFloat.greatestFiniteMagnitude)
         editor.textContainer?.widthTracksTextView = true
         editor.textContainer?.lineFragmentPadding = 0
         editor.textContainerInset = .init(width: 0, height: 2)
@@ -129,6 +133,7 @@ struct MessageEditor: NSViewRepresentable {
         if editor.string != text && !editor.hasMarkedText() {
             editor.string = text
             editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            editor.scrollRangeToVisible(editor.selectedRange())
             if text.isEmpty { editor.undoManager?.removeAllActions(withTarget: editor) }
             context.coordinator.measure(editor)
         }

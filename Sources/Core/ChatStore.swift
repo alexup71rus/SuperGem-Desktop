@@ -104,15 +104,27 @@ final class ChatStore: @unchecked Sendable {
 
     func save(_ snapshot: ChatSnapshot, changedFrom row: Int,
               completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
-        queue.async {
-            let result = Result {
-                guard !self.loadFailed else { throw SuperGemError("Историю чата не удалось открыть.") }
-                let firstRow = min(row, self.firstUncommittedRow ?? row, self.manifest?.rows.count ?? 0)
-                self.firstUncommittedRow = firstRow
-                try self.write(snapshot, from: firstRow)
-                self.firstUncommittedRow = nil
+        queue.async { completion(Result { try self.commit(snapshot, changedFrom: row) }) }
+    }
+
+    private func commit(_ snapshot: ChatSnapshot, changedFrom row: Int) throws {
+        guard !loadFailed else { throw SuperGemError("Историю чата не удалось открыть.") }
+        let first = min(row, firstUncommittedRow ?? row, manifest?.rows.count ?? 0)
+        firstUncommittedRow = first
+        try write(snapshot, from: first)
+        firstUncommittedRow = nil
+    }
+
+    // Drain queued writes before a move or deletion. A recovered interrupted answer
+    // and a failed checkpoint both leave a dirty row even when generation has stopped.
+    func finishWrites(recovering snapshot: ChatSnapshot?) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                continuation.resume(with: Result {
+                    guard let row = self.firstUncommittedRow, let snapshot else { return }
+                    try self.commit(snapshot, changedFrom: row)
+                })
             }
-            completion(result)
         }
     }
 

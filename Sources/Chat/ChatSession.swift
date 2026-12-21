@@ -374,7 +374,8 @@ final class ChatSession: ObservableObject {
         let selection = adapterPreferences(for: model).selection
         return studioAdapters.first { $0.id == selection }
     }
-    var studioAdapterControlsDisabled: Bool { busy || improvingSkill }
+    var localGenerationActive: Bool { busy || improvingSkill }
+    var studioAdapterControlsDisabled: Bool { localGenerationActive }
     private var runtime: SkillRuntime { SkillRuntime(hub: hub, library: skills, active: active) }
     var availableTools: [ToolSpec] { hub.specs() + runtime.bindings.map(\.spec) }
     var availableSkills: [SkillInfo] { skills.enabledSkills }
@@ -399,9 +400,11 @@ final class ChatSession: ObservableObject {
     private var studioAdapterDirectoryMonitor: StudioAdapterMonitor?
     private var studioAdapterFileMonitors: [StudioAdapterMonitor] = []
     private var studioAdapterRefresh: Task<Void, Never>?
+    private var releasePreviousCompute: Task<Void, Never>?
     private var studioAdaptersNeedRefresh = false
     private var checkpoint: Task<Void, Never>?
     private var resetTask: Task<Void, Never>?
+    private var historyPaused = false
 
     private var pendingSkillDraft: SkillDraft?
     private var work: Task<Void, Never>?
@@ -480,6 +483,22 @@ final class ChatSession: ObservableObject {
         settings = .load(key, remote: remote, defaults: defaults)
         modelKey = key
         usage = 0
+    }
+
+    func computeMode(for model: ModelFile) -> DesktopCompute.Mode {
+        DesktopCompute.mode(for: model.id, defaults: defaults)
+    }
+
+    func setComputeMode(_ mode: DesktopCompute.Mode, for model: ModelFile) {
+        guard !localGenerationActive, catalog.current?.id == model.id, mode != computeMode(for: model) else { return }
+        objectWillChange.send()
+        DesktopCompute.setMode(mode, for: model.id, defaults: defaults)
+        if let local = engine as? LocalEngine {
+            releasePreviousCompute?.cancel()
+            releasePreviousCompute = Task {
+                await local.releaseIfComputeChanged(file: model.localURL, mode: mode)
+            }
+        }
     }
 
     private func legacyAdapter(for model: ModelFile) -> LegacyStudioAdapter? {
@@ -664,7 +683,7 @@ final class ChatSession: ObservableObject {
     }
 
     func reset() {
-        guard !busy, resetTask == nil else { return }
+        guard !historyPaused, !busy, resetTask == nil else { return }
         guard let store else { clearSession(); return }
         resetTask = Task { [weak self] in
             let result = await withCheckedContinuation { continuation in
@@ -694,6 +713,22 @@ final class ChatSession: ObservableObject {
         Task { [engine] in await engine.resetConversation() }
     }
 
+    // A background notification can still reach the old session during a switch.
+    func pauseHistory(discarding: Bool) async throws {
+        guard !historyPaused, !studioAdapterControlsDisabled, resetTask == nil, approval == nil,
+              skillDraft == nil else { throw SuperGemError("Дождитесь завершения текущего действия.") }
+        historyPaused = true
+        guard let store else { return }
+        do {
+            try await store.finishWrites(recovering: discarding || items.isEmpty ? nil : historySnapshot)
+        } catch {
+            historyPaused = false
+            throw SuperGemError("Не удалось сохранить переписку. Текущий чат остался открыт.")
+        }
+    }
+
+    func resumeHistory() { historyPaused = false }
+
     func saveForBackground() async {
         if let resetTask {
             await resetTask.value
@@ -704,11 +739,14 @@ final class ChatSession: ObservableObject {
         }
     }
 
+    private var historySnapshot: ChatSnapshot {
+        ChatSnapshot(items: items, contextStart: contextStart, currentScope: currentScope,
+                     memory: memory, usage: usage, generating: busy)
+    }
+
     private func saveChat(changedFrom row: Int, completion: (@Sendable () -> Void)? = nil) {
-        guard let store, resetTask == nil, !items.isEmpty else { completion?(); return }
-        let snapshot = ChatSnapshot(items: items, contextStart: contextStart, currentScope: currentScope,
-                                    memory: memory, usage: usage, generating: busy)
-        store.save(snapshot, changedFrom: row) { [weak self] result in
+        guard let store, !historyPaused, resetTask == nil, !items.isEmpty else { completion?(); return }
+        store.save(historySnapshot, changedFrom: row) { [weak self] result in
             if case .failure = result {
                 Task { @MainActor in
                     if self?.busy == false { self?.error = "Не удалось сохранить историю чата." }
@@ -751,6 +789,7 @@ final class ChatSession: ObservableObject {
                                                          tools: [], options: options, onText: { _ in })
             } else if let model = self.catalog.current {
                 options.adapter = try self.activeAdapter(for: model)
+                options.compute = self.computeMode(for: model)
                 reply = try await self.engine.generate(file: model.localURL, family: model.family, messages: messages,
                                                        tools: [], thinking: false, forceTool: false, options: options, onText: { _ in })
             } else { throw SuperGemError("Сначала выберите модель.") }
@@ -774,7 +813,7 @@ final class ChatSession: ObservableObject {
     }
 
     func send() {
-        guard !studioAdapterControlsDisabled, resetTask == nil else { return }
+        guard !historyPaused, !studioAdapterControlsDisabled, resetTask == nil else { return }
         guard !hasUnavailableHistory else {
             error = "Сохранённая история не открылась. Создайте новый чат, чтобы продолжить."
             return
@@ -821,7 +860,7 @@ final class ChatSession: ObservableObject {
         }
         prepareContext(for: profile)
         let request = GenerationRequest(model: model, remote: profile, settings: settings, capabilities: features,
-                                        adapter: adapter)
+                                        adapter: adapter, compute: model.map(computeMode(for:)) ?? .cpu)
         var answer = ChatItem(user: false)
         if profile == nil { answer.modelSHA256 = model?.sha256 }
         items += [item, answer]
@@ -1498,6 +1537,7 @@ final class ChatSession: ObservableObject {
             }
             guard let model = request.model else { throw SuperGemError("Выберите модель.") }
             options.adapter = request.adapter
+            options.compute = request.compute
             return try await self.engine.generate(file: model.localURL, family: model.family, messages: messages,
                                                   tools: [], thinking: false, forceTool: false, options: options,
                                                   onText: { _ in }).text
@@ -1561,7 +1601,7 @@ final class ChatSession: ObservableObject {
                                    onUsage: { sink.yield(.usage($0)) }, autoCompact: canCompact,
                                    onPrefill: { sink.yield(.progress($0, $1)) },
                                    onLoad: { sink.yield(.loading) }, onContext: { sink.yield(.context($0)) },
-                                   adapter: request.adapter)
+                                   adapter: request.adapter, compute: request.compute)
         do {
             let reply: Reply
             if let profile = request.remote {

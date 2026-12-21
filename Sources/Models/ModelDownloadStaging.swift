@@ -50,6 +50,48 @@ struct ModelDownloadStaging {
         if try files.contentsOfDirectory(atPath: folder.path).isEmpty { try files.removeItem(at: folder) }
     }
 
+    func discardAll() -> [String] {
+        var failures: [String] = []
+        do {
+            let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else {
+                throw SuperGemError("Папка незавершённых загрузок недоступна.")
+            }
+            for folder in try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            where ModelAsset.validSHA256(folder.lastPathComponent) {
+                do {
+                    guard Self.isDirectory(folder) else {
+                        throw SuperGemError("Папка загрузки «\(folder.lastPathComponent)» недоступна.")
+                    }
+                    for part in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                    where part.pathExtension == "partial"
+                        && ModelAsset.validSHA256(part.deletingPathExtension().lastPathComponent) {
+                        try removeRegularFile(part)
+                    }
+                    try removeRegularFile(manifest(in: folder))
+                    if try files.contentsOfDirectory(atPath: folder.path).isEmpty { try files.removeItem(at: folder) }
+                } catch {
+                    failures.append(error.localizedDescription)
+                }
+            }
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+        } catch {
+            failures.append(error.localizedDescription)
+        }
+        return failures
+    }
+
+    private func removeRegularFile(_ url: URL) throws {
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                throw SuperGemError("Путь «\(url.lastPathComponent)» занят.")
+            }
+            try files.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+        }
+    }
+
     func restore() -> [PausedModelDownload] {
         guard Self.isDirectory(modelDirectory), Self.isDirectory(root),
               let entries = try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [] }

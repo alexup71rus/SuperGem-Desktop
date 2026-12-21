@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p Vendor .build
 
 # Pin the iPhone library code and card assets, independently of any local checkout.
-source_version=3d3570c8b32b62374d05e8daed79149657a1674d
+source_version=74de002a83d682f63bafcbccd8b6bd0587f7821a
 llama_version=b13171
 kiwix_version=14.2.1-2
 download() {
@@ -17,7 +17,7 @@ download() {
 
 if [[ ! -f "Vendor/SuperGem/.stamp-$source_version" ]]; then
     download "https://codeload.github.com/alexup71rus/SuperGem/tar.gz/$source_version" \
-        e15946d1125c7eb9f41561731183bc83b6c23d497e070bd9997b9fad099e7b2d .build/supergem-source.tgz
+        4fd404b009d856dae06c72d40b5c16e00387612f6905ad5373349d78b2f22dc4 .build/supergem-source.tgz
     mkdir -p Vendor/SuperGem
     tar -xf .build/supergem-source.tgz -C Vendor/SuperGem --strip-components=2 \
         "SuperGem-$source_version/SuperGem"

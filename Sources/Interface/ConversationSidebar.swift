@@ -5,6 +5,7 @@ struct ConversationSidebar: View {
     @ObservedObject var workspace: DesktopWorkspace
     @State private var query = ""
     @State private var remove: Conversation?
+    @State private var clearAll = false
     @State private var rename: Conversation?
     @State private var title = ""
 
@@ -12,6 +13,7 @@ struct ConversationSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Spacer()
+                ClearChatsButton(workspace: workspace, chat: workspace.chat) { clearAll = true }
                 RoundButton("square.and.pencil", "Новый чат  ⌘N") { app.startChat() }
                     .disabled(workspace.blocked)
             }.frame(height: 49).padding(.trailing, 11)
@@ -47,12 +49,24 @@ struct ConversationSidebar: View {
                 }.padding(.bottom, 14)
             }
             VStack(spacing: 0) {
-                sectionButton("Навыки", icon: "square.grid.2x2", page: .skills)
+                sectionButton("Навыки", icon: "square.stack.3d.up", page: .skills)
                 sectionButton("Настройки", icon: "gearshape", page: .models)
             }
             .padding(10)
         }
         .background(MaterialBackdrop(material: .sidebar))
+        .alert("Удалить все чаты?", isPresented: $clearAll) {
+            Button("Отмена", role: .cancel) {}
+            Button("Удалить все", role: .destructive) {
+                app.voice.stop()
+                Task {
+                    await workspace.removeAllChats()
+                    if workspace.conversations.isEmpty { query = "" }
+                }
+            }
+        } message: {
+            Text("Все переписки, черновики и копии вложений на этом Mac удалятся безвозвратно. Исходные файлы, модели и факты в памяти сохранятся.")
+        }
         .alert("Удалить чат?", isPresented: show($remove), presenting: remove) { item in
             Button("Отмена", role: .cancel) {}
             Button("Удалить", role: .destructive) { Task { await workspace.remove(item.id) } }
@@ -114,6 +128,20 @@ struct ConversationSidebar: View {
         .background(.primary.opacity(active ? 0.083 : 0), in: RoundedRectangle(cornerRadius: 9))
         .contextMenu { actions(item) }
         .padding(.horizontal, 10)
+    }
+}
+
+private struct ClearChatsButton: View {
+    @ObservedObject var workspace: DesktopWorkspace
+    @ObservedObject var chat: ChatSession
+    let action: () -> Void
+
+    var body: some View {
+        let empty = workspace.conversations.isEmpty && chat.items.isEmpty && !chat.hasUnavailableHistory &&
+            chat.draft.isEmpty && chat.attachments.isEmpty
+        RemoveButton("Удалить все чаты", action: action)
+            .disabled(empty || workspace.blocked)
+            .accessibilityIdentifier("deleteAllChats")
     }
 }
 

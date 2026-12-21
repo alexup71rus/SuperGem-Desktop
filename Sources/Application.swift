@@ -14,6 +14,23 @@ enum SuperGemDesktopApplication {
     }
 }
 
+enum QuickPanelLayout {
+    static let width: CGFloat = 394
+    static let top: CGFloat = 9
+    static let bottom: CGFloat = 12
+    static let side: CGFloat = 12
+    static let header: CGFloat = 32
+    static let gap: CGFloat = 6
+    static let initialControls: CGFloat = 51
+
+    static func size(available: CGSize, controls: CGFloat, transcript: CGFloat?) -> CGSize {
+        let body = transcript.map { $0 + gap } ?? 0
+        let height = top + header + gap + controls + bottom + body
+        return CGSize(width: min(available.width - 16, transcript == nil ? width : 440),
+                      height: min(available.height - 16, 650, height))
+    }
+}
+
 final class QuickPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -34,6 +51,7 @@ final class QuickPanel: NSPanel {
 @MainActor
 final class ApplicationController: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDelegate {
     private(set) lazy var workspace = DesktopWorkspace(models: ModelCatalog(), skills: SkillLibrary(), hub: ToolHub())
+    private(set) lazy var localServer = LocalModelServer(workspace: workspace)
     private var statusItem: NSStatusItem!
     private var chatWindow: NSWindow?
     private var panel: QuickPanel?
@@ -43,8 +61,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
     private var closing = false
     private var eventMonitor: Any?
     private var transcriptHeight: CGFloat = 135
-    var quickEditorHeight: CGFloat = 23
-    var quickNotice = false
+    private var quickControlsHeight = QuickPanelLayout.initialControls
     let voice = VoiceInput()
     @Published var preferences = PreferencesPage.models
 
@@ -62,6 +79,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
             button.setAccessibilityLabel("SuperGem")
         }
         workspace.$tab.sink { [weak self] tab in self?.watch(tab.chat) }.store(in: &observations)
+        localServer.launch()
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.resizePanel() }.store(in: &observations)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -76,7 +94,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
             }
             return nil
         }
-        showMain()
+        if !CommandLine.arguments.contains("--background") { showMain() }
     }
 
     private func watch(_ chat: ChatSession) {
@@ -93,9 +111,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
                 button.toolTip = label
                 self.resizePanel()
             }.store(in: &panelObservers)
-        chat.$items.map(\.isEmpty).combineLatest(chat.$attachments.map(\.count), chat.$selectedGroup, chat.$selectedSkill)
-            .map { "\($0)-\($1)-\($2?.rawValue ?? "")-\($3 ?? "")" }
-            .removeDuplicates().receive(on: DispatchQueue.main)
+        chat.$items.map(\.isEmpty).removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.resizePanel() }.store(in: &panelObservers)
         chat.$skillDraft.compactMap { $0?.id }.receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.showMain() }.store(in: &panelObservers)
@@ -146,7 +162,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
     func showPanel() {
         if chatWindow?.attachedSheet != nil { showMain(); return }
         if panel == nil {
-            let window = QuickPanel(contentRect: .init(x: 0, y: 0, width: 394, height: 148),
+            let window = QuickPanel(contentRect: .init(origin: .zero, size: QuickPanelLayout.size(
+                available: .init(width: 640, height: 720), controls: quickControlsHeight, transcript: nil)),
                                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.isFloatingPanel = true
             window.isReleasedWhenClosed = false
@@ -176,16 +193,19 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
         resizePanel()
     }
 
+    func fitQuickControls(_ height: CGFloat) {
+        let measured = ceil(height)
+        guard measured > 0, measured != quickControlsHeight, panel?.contentView != nil else { return }
+        quickControlsHeight = measured
+        resizePanel()
+    }
+
     func resizePanel() {
         guard let panel, let button = statusItem.button else { return }
         let chat = workspace.chat
-        let hasConversation = !chat.items.isEmpty || chat.hasUnavailableHistory
-        let extra: CGFloat = (chat.attachments.isEmpty ? 0 : 38) + (chat.selectedGroup == nil && chat.selectedSkill == nil ? 0 : 32)
-        let composerHeight = 138 + extra + max(0, quickEditorHeight - 23) + (quickNotice ? 58 : 0)
-        let height = min(650, composerHeight + (hasConversation ? transcriptHeight : 0) + (chat.approval == nil ? 0 : 192))
         let available = button.window?.screen?.visibleFrame.size ?? .init(width: 640, height: 720)
-        let size = NSSize(width: min(available.width - 16, hasConversation ? 440 : 394),
-                          height: min(available.height - 16, height))
+        let size = QuickPanelLayout.size(available: available, controls: quickControlsHeight,
+                                         transcript: chat.items.isEmpty ? nil : transcriptHeight)
         if panel.frame.size != size { panel.setContentSize(size) }
         panel.position(below: button)
         panel.invalidateShadow()
@@ -196,9 +216,8 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
         voice.stop()
         panel.orderOut(nil)
         panel.contentView = nil
-        quickEditorHeight = 23
+        quickControlsHeight = QuickPanelLayout.initialControls
         transcriptHeight = 135
-        quickNotice = false
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -246,15 +265,18 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
         preferences = page
         if settingsWindow == nil {
             let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 858, height: 632),
-                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "Настройки SuperGem"
+            window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
+            let initialFrame = window.frame
+            let content = NSHostingController(rootView: DesktopPreferences(workspace: workspace).environmentObject(self))
+            content.sizingOptions = []
+            window.contentViewController = content
             window.minSize = .init(width: 738, height: 498)
+            window.setFrame(initialFrame, display: false)
             window.center()
             window.setFrameAutosaveName("SuperGem Settings")
-            let content = NSHostingView(rootView: DesktopPreferences(workspace: workspace).environmentObject(self))
-            content.sizingOptions = []
-            window.contentView = content
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -305,6 +327,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if closing { return .terminateLater }
         closing = true
+        localServer.shutdown()
         voice.stop()
         workspace.chat.stop()
         workspace.hub.mcp.shutdown()

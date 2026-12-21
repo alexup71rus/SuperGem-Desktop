@@ -86,14 +86,20 @@ private struct MessageRow: View {
                     .contextMenu { Button("Скопировать", action: copy) }
                     .padding(.leading, quick ? 14 : 70)
             } else {
-                if !item.reasoning.isEmpty {
-                    DisclosureGroup(item.isReasoning ? "Размышляю…" : "Рассуждения") {
-                        Text(verbatim: item.reasoning).font(.callout).foregroundStyle(.secondary)
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    }.font(.callout)
+                if item.isReasoning || !item.reasoning.isEmpty {
+                    ReasoningPanel(text: item.reasoning, duration: item.reasoningDuration, running: item.isReasoning)
                 }
-                ForEach(item.activities.dropLast(awaitingApproval ? 1 : 0)) { activity in
-                    ToolTrace(activity: activity)
+                let activities = item.activities.dropLast(awaitingApproval ? 1 : 0)
+                if !activities.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if activities.count > 1 {
+                            Label("Ход работы", systemImage: "list.number")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        ForEach(activities) { activity in ToolTrace(activity: activity) }
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 8)
+                    .background(.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 }
                 if !item.text.isEmpty {
                     if responding {
@@ -126,7 +132,9 @@ private struct MessageRow: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.font(.callout)
                 }
-                if responding && (item.text.isEmpty || item.status != nil) {
+                if responding && !item.isReasoning && !awaitingApproval &&
+                    !activities.contains(where: { !$0.failed && $0.result.isEmpty }) &&
+                    ((item.text.isEmpty && item.artifacts.isEmpty) || item.status != nil) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text(item.status ?? "Готовлю ответ…").font(.callout).foregroundStyle(.secondary)
@@ -149,6 +157,56 @@ private struct MessageRow: View {
         NSPasteboard.general.setString(item.text, forType: .string)
         copied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+    }
+}
+
+private struct ReasoningPanel: View {
+    let text: String
+    let duration: TimeInterval?
+    let running: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 7) {
+                    if running {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "sparkle.magnifyingglass").foregroundStyle(.indigo)
+                    }
+                    Text(running ? "Размышляю" : "Ход рассуждения").font(.callout.weight(.semibold))
+                    if !running, let elapsed {
+                        Text(elapsed).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 11).frame(height: 30)
+                .background(.indigo.opacity(0.09), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(text.isEmpty)
+            .accessibilityValue(expanded ? "Развёрнуто" : "Свёрнуто")
+            .accessibilityIdentifier("ReasoningPanel")
+            if expanded && !text.isEmpty {
+                Text(verbatim: text).font(.callout).foregroundStyle(.secondary)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 11).padding(.bottom, 5)
+            } else if running && !text.isEmpty {
+                Text(verbatim: String(text.suffix(160)).replacingOccurrences(of: "\n", with: " "))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+        }
+    }
+
+    private var elapsed: String? {
+        guard let duration, duration.isFinite, duration >= 0 else { return nil }
+        if duration < 1 { return "< 1 с" }
+        let seconds = Int(min(duration, 86_400).rounded())
+        return seconds < 60 ? "\(seconds) с" : "\(seconds / 60) мин \(seconds % 60) с"
     }
 }
 

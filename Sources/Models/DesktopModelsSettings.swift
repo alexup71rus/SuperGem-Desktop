@@ -4,7 +4,24 @@ import UniformTypeIdentifiers
 @MainActor
 struct DesktopModelsSettings: View {
     @ObservedObject var catalog: ModelCatalog
+    private enum Source: String, CaseIterable {
+        case local = "На Mac", cloud = "Облако", download = "Загрузка"
+
+        var symbol: String {
+            switch self {
+            case .local: "laptopcomputer"
+            case .cloud: "cloud"
+            case .download: "arrow.down.circle"
+            }
+        }
+    }
+    @State private var source: Source
     @State private var choosingFile = false
+
+    init(catalog: ModelCatalog) {
+        self.catalog = catalog
+        _source = State(initialValue: catalog.isRemote ? .cloud : .local)
+    }
     @State private var projectorTarget: ModelFile?
     @State private var confirmation: Confirmation?
 
@@ -12,61 +29,50 @@ struct DesktopModelsSettings: View {
         case deleteModel(ModelFile)
         case deletePartial(ModelFile)
         case cancelDownload
+        case deleteAllDownloads
 
         var title: String {
             switch self {
             case .deleteModel(let model): "Удалить «\(model.displayName)»?"
             case .deletePartial(let model): "Удалить незавершённую загрузку «\(model.displayName)»?"
             case .cancelDownload: "Отменить загрузку и удалить скачанную часть?"
+            case .deleteAllDownloads: "Удалить все скачанные модели?"
             }
         }
 
         var button: String {
             switch self {
             case .cancelDownload: "Отменить загрузку"
+            case .deleteAllDownloads: "Удалить скачанные модели"
             default: "Удалить"
             }
         }
     }
 
     var body: some View {
-        Form {
-            Section("Локальные модели") {
-                if catalog.installed.isEmpty {
-                    Text("Откройте модель GGUF с диска или скачайте её с Hugging Face.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(catalog.installed) { model in
-                    installedRow(model)
-                }
-                if let file = catalog.importingFilename {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("Проверка «\(file)»…")
-                    }
-                }
-                Button {
-                    chooseFile(projectorFor: nil)
-                } label: {
-                    Label("Открыть файл GGUF…", systemImage: "folder")
-                }
-                .disabled(catalog.importingFilename != nil)
-                .accessibilityIdentifier("openModelFile")
-            }
-
-            if catalog.downloading != nil || !catalog.paused.isEmpty {
-                Section("Загрузки") {
-                    if let model = catalog.downloading { activeDownload(model) }
-                    ForEach(catalog.paused) { item in
-                        pausedDownload(item)
-                    }
+        VStack(spacing: 0) {
+            ChoiceBar(title: "Источник модели", choices: Source.allCases, selection: $source) { item in
+                HStack(spacing: 6) {
+                    Image(systemName: item.symbol).accessibilityHidden(true)
+                    Text(item.rawValue)
                 }
             }
-
-            DesktopHuggingFaceSection(catalog: catalog)
-            DesktopCloudModelsSection(catalog: catalog)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 3)
+            .accessibilityIdentifier("modelSourcePicker")
+            Form {
+                switch source {
+                case .local:
+                    installedModels
+                    transfers
+                case .cloud:
+                    DesktopCloudModelsSection(catalog: catalog)
+                case .download:
+                    transfers
+                    DesktopHuggingFaceSection(catalog: catalog)
+                }
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [UTType(filenameExtension: "gguf") ?? .data]) { result in
             let model = projectorTarget
             projectorTarget = nil
@@ -96,7 +102,13 @@ struct DesktopModelsSettings: View {
                 case .deleteModel(let model): catalog.remove(model)
                 case .deletePartial(let model): catalog.deletePartial(model)
                 case .cancelDownload: catalog.cancel()
+                case .deleteAllDownloads: catalog.removeAllModels()
                 }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: { action in
+            if case .deleteAllDownloads = action {
+                Text("Удалятся скачанные модели, модули зрения и незавершённые загрузки. Подключённые файлы GGUF, чаты и облачные настройки сохранятся.")
             }
         }
         .alert("Не удалось выполнить действие", isPresented: Binding(
@@ -109,6 +121,52 @@ struct DesktopModelsSettings: View {
         }
     }
 
+    private var installedModels: some View {
+        Section("Локальные модели") {
+            if catalog.installed.isEmpty {
+                Text("Откройте модель GGUF с диска или скачайте её с Hugging Face.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(catalog.installed) { model in
+                installedRow(model)
+            }
+            if let file = catalog.importingFilename {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Проверка «\(file)»…")
+                }
+            }
+            HStack(spacing: 10) {
+                Button {
+                    chooseFile(projectorFor: nil)
+                } label: {
+                    Label("Открыть файл GGUF…", systemImage: "folder")
+                }
+                .disabled(catalog.importingFilename != nil)
+                .accessibilityIdentifier("openModelFile")
+                Spacer(minLength: 0)
+                Button(role: .destructive) { confirmation = .deleteAllDownloads } label: {
+                    Label("Удалить скачанные", systemImage: "trash")
+                }
+                .buttonStyle(RemovalStyle())
+                .disabled(!catalog.hasModelDownloads || catalog.downloading != nil || catalog.importingFilename != nil)
+                .accessibilityLabel("Удалить все скачанные модели")
+                .accessibilityIdentifier("removeAllModels")
+            }
+        }
+    }
+
+    @ViewBuilder private var transfers: some View {
+        if catalog.downloading != nil || !catalog.paused.isEmpty {
+            Section("Загрузки") {
+                if let model = catalog.downloading { activeDownload(model) }
+                ForEach(catalog.paused) { item in
+                    pausedDownload(item)
+                }
+            }
+        }
+    }
+
     private func chooseFile(projectorFor model: ModelFile?) {
         projectorTarget = model
         choosingFile = true
@@ -117,12 +175,13 @@ struct DesktopModelsSettings: View {
     private func installedRow(_ model: ModelFile) -> some View {
         let selected = catalog.selection == model.id
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(spacing: 8) {
                 Text(model.displayName)
                     .fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 Spacer(minLength: 4)
+                ModelFeatures(model, installed: true, capabilities: catalog.installedCapabilities(model))
                 if selected && catalog.canUse(model) {
                     Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityLabel("Выбрана")
                 } else if catalog.canUse(model) {
@@ -194,8 +253,6 @@ struct DesktopModelsSettings: View {
                 let limit = min(GenerationSettings.windows.last ?? 16384, context)
                 items.append("До " + limit.formatted(.number.locale(Locale(identifier: "ru_RU"))) + " токенов в чате")
             }
-            if capabilities.vision { items.append("Изображения") }
-            if capabilities.thinking != .none { items.append("Рассуждения") }
         }
         return items.joined(separator: " · ")
     }
@@ -354,6 +411,7 @@ private struct DesktopHuggingFaceSection: View {
                 }
             }
             Spacer(minLength: 3)
+            ModelFeatures(model, installed: installed != nil, capabilities: installed.flatMap(catalog.installedCapabilities))
             if active {
                 Text("Скачивается").font(.caption).foregroundStyle(.secondary)
             } else if paused {

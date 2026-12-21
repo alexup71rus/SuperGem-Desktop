@@ -41,7 +41,7 @@ final class DesktopWorkspace: ObservableObject {
     @Published var sidebarVisible = true
     @Published var message: String?
     var chat: ChatSession { tab.chat }
-    var blocked: Bool { switching || generating || reading || chat.skillDraft != nil }
+    var blocked: Bool { switching || generating || reading || chat.skillDraft != nil || chat.localGenerationActive }
 
     init(models: ModelCatalog, skills: SkillLibrary, hub: ToolHub, engine: any ChatInference = LocalEngine(),
          directory: URL = DesktopPaths.root.appending(path: "Conversations"),
@@ -64,12 +64,15 @@ final class DesktopWorkspace: ObservableObject {
         tab = Tab(id: id, chat: ChatSession(catalog: models, skills: skills, hub: hub, engine: engine,
                                             defaults: defaults, store: store, studioAdapterDirectory: adapters))
         observeChat()
-        modelObservation = models.$selection.combineLatest(models.$remoteProfile)
+        var localFile = models.current?.localURL
+        modelObservation = models.$selection.combineLatest(models.remoteProfilePublisher, models.$installed)
             .dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.chat.syncModel()
-                if self.models.isRemote || self.models.current == nil {
+                let nextFile = self.models.current?.localURL
+                if localFile != nextFile {
+                    localFile = nextFile
                     Task { [engine] in await engine.unload() }
                 }
             }
@@ -126,23 +129,26 @@ final class DesktopWorkspace: ObservableObject {
         await open(id)
     }
 
-    private func open(_ id: UUID, discarding: Bool = false) async {
+    private func open(_ id: UUID) async {
         guard id != tab.id, !blocked else { return }
         switching = true
         defer { switching = false }
         let old = tab
-        if !discarding {
-            await old.chat.saveForBackground()
-            if !old.chat.draft.isEmpty || !old.chat.attachments.isEmpty {
-                drafts[old.id] = Draft(text: old.chat.draft, attachments: old.chat.attachments,
-                                       skill: old.chat.selectedSkill, group: old.chat.selectedGroup)
-                if !conversations.contains(where: { $0.id == old.id }) {
-                    conversations.insert(.init(id: old.id, title: "Черновик", modified: .now), at: 0)
-                }
-            } else if old.chat.items.isEmpty && !old.chat.hasUnavailableHistory {
-                conversations.removeAll { $0.id == old.id }
+        do { try await old.chat.pauseHistory(discarding: false) }
+        catch { message = error.localizedDescription; return }
+        if !old.chat.draft.isEmpty || !old.chat.attachments.isEmpty {
+            drafts[old.id] = Draft(text: old.chat.draft, attachments: old.chat.attachments,
+                                   skill: old.chat.selectedSkill, group: old.chat.selectedGroup)
+            if !conversations.contains(where: { $0.id == old.id }) {
+                conversations.insert(.init(id: old.id, title: "Черновик", modified: .now), at: 0)
             }
+        } else if old.chat.items.isEmpty && !old.chat.hasUnavailableHistory {
+            conversations.removeAll { $0.id == old.id }
         }
+        await activate(id)
+    }
+
+    private func activate(_ id: UUID) async {
         await engine.resetConversation()
         hub.discovered.removeAll()
         hub.setSkillServers([])
@@ -162,25 +168,49 @@ final class DesktopWorkspace: ObservableObject {
 
     func rename(_ id: UUID, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, var entry = conversations.first(where: { $0.id == id }) else { return }
+        guard !switching, !title.isEmpty, var entry = conversations.first(where: { $0.id == id }) else { return }
         entry.title = String(title.prefix(120))
         persist(entry)
     }
 
     func remove(_ id: UUID) async {
-        guard !blocked, conversations.contains(where: { $0.id == id }) else { return }
-        let folder = directory.appending(path: id.uuidString)
-        if id == tab.id {
-            switching = true
-            await chat.saveForBackground()
-            switching = false
+        guard conversations.contains(where: { $0.id == id }) else { return }
+        await remove(ids: [id])
+    }
+
+    func removeAllChats() async {
+        await remove(ids: Set(conversations.map(\.id)).union([tab.id]))
+    }
+
+    private func remove(ids: Set<UUID>) async {
+        guard !blocked else { return }
+        switching = true
+        defer { switching = false }
+        let current = tab.id
+        if ids.contains(current) {
+            do { try await chat.pauseHistory(discarding: true) }
+            catch { message = error.localizedDescription; return }
         }
-        do {
-            if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
-        } catch { message = "Не удалось удалить чат. \(error.localizedDescription)"; return }
-        conversations.removeAll { $0.id == id }
-        drafts[id] = nil
-        if tab.id == id { await open(conversations.first?.id ?? UUID(), discarding: true) }
+        let failed = await Self.delete(ids: ids, from: directory)
+        let removed = ids.subtracting(failed)
+        conversations.removeAll { removed.contains($0.id) }
+        for id in removed { drafts[id] = nil }
+        if removed.contains(current) {
+            await activate(conversations.first?.id ?? UUID())
+        } else if failed.contains(current) {
+            chat.resumeHistory()
+        }
+        if !failed.isEmpty { message = "Не удалось удалить чаты (\(failed.count)). Повторите попытку." }
+    }
+
+    private nonisolated static func delete(ids: Set<UUID>, from directory: URL) async -> Set<UUID> {
+        var failed = Set<UUID>()
+        for id in ids {
+            do { try FileManager.default.removeItem(at: directory.appending(path: id.uuidString)) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile { continue }
+            catch { failed.insert(id) }
+        }
+        return failed
     }
 
     func submit() {

@@ -291,6 +291,7 @@ struct LocalOptions: Sendable {
     var onLoad: @Sendable () -> Void = {}
     var onContext: @Sendable (ContextUsage) -> Void = { _ in }
     var adapter: LocalAdapter? = nil
+    var compute: DesktopCompute.Mode = .cpu
 
     // Both runtimes renew the lease after a request. Backgrounding by itself
     // does not invalidate the model or the conversation.

@@ -19,6 +19,12 @@ actor LocalEngine {
         mtmd_helper_log_set(logger, nil)
         llama_backend_init()
     }()
+    private static let metalDevice: ggml_backend_dev_t? = {
+        _ = backend
+        // llama.cpp exposes Metal as MTL in some builds. Select the device by type.
+        return ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU)
+            ?? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU)
+    }()
     private var loaded: Model?
     private var idleUnload: Task<Void, Never>?
     private(set) var weightLoadCount = 0
@@ -49,6 +55,12 @@ actor LocalEngine {
         reusedTokenCount = 0
     }
 
+    func releaseIfComputeChanged(file: URL, mode: DesktopCompute.Mode) {
+        guard !Task.isCancelled, let loaded,
+              loaded.url == file.standardizedFileURL, loaded.compute != mode else { return }
+        unload()
+    }
+
     func resetConversation() async {
         loaded?.textContext = nil
         loaded?.visionProjector = nil
@@ -76,7 +88,7 @@ actor LocalEngine {
         forceTool: Bool, options: LocalOptions, cancellation: CancellationFlag, onText: (String) -> Void
     ) throws -> Reply {
         try cancellation.check()
-        let model = try load(file, cancellation: cancellation, onLoad: options.onLoad)
+        let model = try load(file, compute: options.compute, cancellation: cancellation, onLoad: options.onLoad)
         guard family == .auto || family == model.family else { throw LocalEngineError.unsupported }
         try model.configureAdapter(options.adapter, cancellation: cancellation)
         let single = forceTool && messages.last?.role == "user" && tools.count == 1 ? tools.first : nil
@@ -138,7 +150,7 @@ actor LocalEngine {
         let required = occupancy + outputLimit
         let contextSize = min(contextLimit, max(3072, ((required + 255) / 256) * 256))
         // Larger batches make fewer passes over mapped expert pages during prefill.
-        let batchSize = model.family == .gigachat ? 512 : 128
+        let batchSize = model.compute == .cpu && model.family == .gigachat ? 512 : 128
         let threads = DesktopCompute.threads
         let state: DecodeContext
         if let textContext = model.textContext, textContext.limit == contextLimit, textContext.threads == threads, textContext.capacity >= required {
@@ -147,7 +159,7 @@ actor LocalEngine {
             model.textContext = nil
             try cancellation.check()
             state = try DecodeContext(model: model.pointer, size: contextSize, limit: contextLimit,
-                                      batchSize: batchSize, threads: threads)
+                                      batchSize: batchSize, threads: threads, compute: model.compute)
             try model.applyAdapter(to: state.pointer)
             if media == nil { model.textContext = state }
         }
@@ -305,14 +317,16 @@ actor LocalEngine {
         return try output.finish(emit: onText)
     }
 
-    private func load(_ file: URL, cancellation: CancellationFlag, onLoad: () -> Void) throws -> Model {
+    private func load(_ file: URL, compute: DesktopCompute.Mode, cancellation: CancellationFlag,
+                      onLoad: () -> Void) throws -> Model {
         let url = file.standardizedFileURL
         guard let identity = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
               identity.isRegularFile == true, let size = identity.fileSize, size > 0 else {
             throw LocalEngineError.load
         }
         if let loaded,
-           loaded.url == url, loaded.size == size, loaded.modified == identity.contentModificationDate {
+           loaded.url == url, loaded.size == size, loaded.modified == identity.contentModificationDate,
+           loaded.compute == compute {
             Self.log.debug("Reusing GGUF weights")
             return loaded
         }
@@ -321,10 +335,12 @@ actor LocalEngine {
         parameters.load_mode = LLAMA_LOAD_MODE_MMAP
         try cancellation.check()
         onLoad()
-        Self.log.debug("Loading GGUF weights")
+        Self.log.debug("Loading GGUF weights with \(compute.rawValue, privacy: .public)")
         _ = Self.backend
-        parameters.n_gpu_layers = 0
-        parameters.use_extra_bufts = false
+        let metalDevice = compute.usesGPU ? Self.metalDevice : nil
+        if compute.usesGPU && metalDevice == nil { throw LocalEngineError.metalUnavailable }
+        parameters.n_gpu_layers = compute.usesGPU ? -1 : 0
+        if !compute.usesGPU { parameters.use_extra_bufts = false }
         parameters.progress_callback = { _, data in
             guard let data else { return true }
             return !Unmanaged<CancellationFlag>.fromOpaque(data).takeUnretainedValue().isCancelled
@@ -332,10 +348,10 @@ actor LocalEngine {
         parameters.progress_callback_user_data = Unmanaged.passUnretained(cancellation).toOpaque()
         let pointer = url.withUnsafeFileSystemRepresentation { path -> OpaquePointer? in
             guard let path else { return nil }
-            // Zero GPU layers alone still allows the scheduler to use an accelerator.
-            var noDevices: ggml_backend_dev_t? = nil
-            return withUnsafeMutablePointer(to: &noDevices) { devices in
-                parameters.devices = devices
+            // A leading null restricts CPU mode to CPU devices, including in the scheduler.
+            var devices: [ggml_backend_dev_t?] = [metalDevice, nil]
+            return devices.withUnsafeMutableBufferPointer { devices in
+                parameters.devices = devices.baseAddress
                 return llama_model_load_from_file(path, parameters)
             }
         }
@@ -345,7 +361,8 @@ actor LocalEngine {
         }
         do {
             try cancellation.check()
-            let model = try Model(pointer: pointer, url: url, size: size, modified: identity.contentModificationDate)
+            let model = try Model(pointer: pointer, url: url, size: size, modified: identity.contentModificationDate,
+                                  compute: compute, metalDevice: metalDevice)
             loaded = model
             weightLoadCount += 1
             return model
@@ -444,7 +461,7 @@ private final class DecodeContext {
     private var checkpoint: (count: Int, bytes: Data)?
     var tokens: [llama_token] = []
 
-    init(model: OpaquePointer, size: Int, limit: Int, batchSize: Int, threads: Int32) throws {
+    init(model: OpaquePointer, size: Int, limit: Int, batchSize: Int, threads: Int32, compute: DesktopCompute.Mode) throws {
         self.threads = threads
         self.limit = limit
         recurrent = llama_model_is_recurrent(model) || llama_model_is_hybrid(model)
@@ -459,8 +476,8 @@ private final class DecodeContext {
         parameters.n_threads_batch = parameters.n_threads
         parameters.no_perf = true
         parameters.swa_full = false
-        parameters.op_offload = false
-        parameters.offload_kqv = false
+        parameters.op_offload = compute.usesGPU
+        parameters.offload_kqv = compute.usesGPU
 
         guard let context = llama_init_from_model(model, parameters) else { throw LocalEngineError.context }
         guard let memory = llama_get_memory(context) else {
@@ -607,6 +624,8 @@ private final class Model {
     let size: Int
     let modified: Date?
     let family: ModelFamily
+    let compute: DesktopCompute.Mode
+    let metalDevice: ggml_backend_dev_t?
     let gigaSystem: String?
     let lfmThinking: Bool
     let lfm3Thinking: Bool
@@ -625,8 +644,11 @@ private final class Model {
 
     var supportsThinking: Bool { family == .qwen3 || family == .qwen35 || lfmThinking || lfm3Thinking || gemma4Thinking }
 
-    init(pointer: OpaquePointer, url: URL, size: Int, modified: Date?) throws {
+    init(pointer: OpaquePointer, url: URL, size: Int, modified: Date?, compute: DesktopCompute.Mode,
+         metalDevice: ggml_backend_dev_t?) throws {
         self.pointer = pointer
+        self.compute = compute
+        self.metalDevice = metalDevice
         self.url = url
         self.size = size
         self.modified = modified
@@ -1096,7 +1118,8 @@ private final class VisionProjector {
         onLoad()
         Logger(subsystem: "SuperGemDesktop", category: "GGUF").debug("Loading GGUF image encoder weights")
         var parameters = mtmd_context_params_default()
-        parameters.use_gpu = false
+        parameters.use_gpu = model.compute.usesGPU
+        parameters.device = model.metalDevice
         parameters.warmup = false
         parameters.print_timings = false
         parameters.n_threads = DesktopCompute.threads
