@@ -26,14 +26,8 @@ enum ModelMetadata {
             thinking = template.contains("enable_thinking") && template.contains("<think>") ? .toggle : .none
         case "gemma4":
             thinking = template.contains("<|think|>") ? .toggle : .none
-        case "qwen3", "qwen3moe", "qwen35", "qwen35moe":
-            if template.contains("enable_thinking") && template.contains("<think>") {
-                thinking = .toggle
-            } else if (normalizedName.contains("thinking") || fineTune.contains("thinking")) && template.contains("<think>") {
-                thinking = .always
-            } else {
-                thinking = .none
-            }
+        case "qwen3", "qwen3moe", "qwen3vl", "qwen35", "qwen35moe":
+            thinking = qwenThinking(template: template, name: name, fineTune: fineTune)
         case "lfm2" where normalizedName.contains("thinking") || fineTune.contains("thinking"):
             thinking = .always
         default:
@@ -55,8 +49,17 @@ enum ModelMetadata {
         return Inspection(family: family, capabilities: ModelCapabilities(
             thinking: thinking, maxContext: maxContext, vision: vision,
             details: model.text("general.name") ?? architecture,
-            defaultTemperature: defaultTemperature
+            defaultTemperature: defaultTemperature,
+            hasExperts: (model.integer(architecture + ".expert_count") ?? 0) > 1
         ))
+    }
+
+    // Instruct templates can strip thoughts from history without ever
+    // requesting a thought prefix for the next assistant turn.
+    static func qwenThinking(template: String, name: String, fineTune: String) -> ThinkingSupport {
+        guard template.contains("<think>") else { return .none }
+        if template.contains("enable_thinking") { return .toggle }
+        return compact(name).contains("thinking") || compact(fineTune).contains("thinking") ? .always : .none
     }
 
     private static func supportsImages(model: GGUFHeader, projector: GGUFHeader, architecture: String) -> Bool {
@@ -64,13 +67,17 @@ enum ModelMetadata {
               projector.integer("clip.has_vision_encoder") == 1,
               let name = model.text("general.basename") ?? model.text("general.name"),
               let projectorName = projector.text("general.basename") ?? projector.text("general.name"),
-              compact(name) == compact(projectorName),
               let projectorType = projector.text("clip.vision.projector_type") ?? projector.text("clip.projector_type")
         else { return false }
+        let weightName = compact(name)
+        let visionName = compact(projectorName)
+        let matchesName = weightName == visionName
+            || (architecture == "qwen3vl" && weightName == "qwen3vl4binstructuncensored" && visionName == "qwen3vl4binstruct")
+        guard matchesName else { return false }
         switch architecture {
         case "lfm3": return projectorType == "lfm3vl"
         case "gemma4": return projectorType == "gemma4v" || projectorType == "gemma4"
-        case "qwen35", "qwen35moe": return projectorType == "qwen3vl_merger"
+        case "qwen3vl", "qwen35", "qwen35moe": return projectorType == "qwen3vl_merger"
         default: return false
         }
     }
@@ -105,7 +112,7 @@ private struct GGUFHeader {
                 if value.isFinite && (0...2).contains(value) { floats[key] = value }
             } else if type == 8 && Self.textKeys.contains(key) {
                 strings[key] = try reader.string(maxLength: 256_000)
-            } else if key.hasSuffix(".context_length") || key == "clip.has_vision_encoder" {
+            } else if key.hasSuffix(".context_length") || key.hasSuffix(".expert_count") || key == "clip.has_vision_encoder" {
                 switch type {
                 case 0, 1, 7: integers[key] = try reader.integer(1)
                 case 2, 3: integers[key] = try reader.integer(2)

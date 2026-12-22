@@ -127,9 +127,9 @@ private struct GenerationPreferences: View {
             }
             .disabled(!models.hasSelection)
             if let model = models.current {
-                let cpu = chat.computeMode(for: model) == .cpu
+                let mode = chat.computeMode(for: model)
                 Section {
-                    if cpu {
+                    if mode.usesCPUThreads {
                         CPUThreadPicker(chat: chat, model: model)
                     }
                     HStack {
@@ -144,8 +144,13 @@ private struct GenerationPreferences: View {
                 } header: {
                     Text("Локальная генерация")
                 } footer: {
-                    Text(cpu ? "Число потоков сохраняется для этой модели и меняется со следующего запроса."
-                             : "Веса загружаются при первом запросе.")
+                    if mode == .hybrid {
+                        Text("CPU обрабатывает экспертов, GPU ускоряет остальные слои. macOS может освобождать память, занятую весами экспертов.")
+                    } else if mode == .cpu {
+                        Text("Число потоков сохраняется для этой модели и меняется со следующего запроса.")
+                    } else {
+                        Text("Веса загружаются при первом запросе.")
+                    }
                 }
                 if models.current?.family.supportsStudioAdapter == true {
                     adapterControls

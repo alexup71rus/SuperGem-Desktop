@@ -7,7 +7,7 @@ struct SuperGemError: LocalizedError {
 }
 
 enum ModelFamily: String, Codable, CaseIterable, Sendable {
-    case lfm, lfm3, gemma3, gemma4, qwen3, qwen35, gigachat, auto
+    case lfm, lfm3, gemma3, gemma4, qwen3, qwen3vl, qwen35, gigachat, auto
 
     static func localFamily(architecture: String) -> ModelFamily? {
         switch architecture {
@@ -16,6 +16,7 @@ enum ModelFamily: String, Codable, CaseIterable, Sendable {
         case "gemma3": .gemma3
         case "gemma4": .gemma4
         case "qwen3", "qwen3moe": .qwen3
+        case "qwen3vl": .qwen3vl
         case "qwen35", "qwen35moe": .qwen35
         default: nil
         }
@@ -52,9 +53,11 @@ enum ModelFamily: String, Codable, CaseIterable, Sendable {
     var supportsStudioAdapter: Bool {
         switch self {
         case .lfm, .lfm3, .gemma3, .gemma4, .qwen3, .qwen35: true
-        case .auto, .gigachat: false
+        case .auto, .gigachat, .qwen3vl: false
         }
     }
+
+    var usesQwen3ChatTemplate: Bool { self == .qwen3 || self == .qwen3vl }
 
     static func qwen35Temperature(thinking: Bool) -> Float {
         thinking ? 1 : 0.7
@@ -271,12 +274,29 @@ struct ModelCapabilities: Equatable, Sendable {
     var vision = false
     var details = ""
     var defaultTemperature: Float? = nil
+    var hasExperts = false
 }
 
 struct LocalAdapter: Sendable, Equatable {
     let url: URL
     let scale: Float
     var expectedSHA256: String? = nil
+}
+
+/// Token intervals after first sampling. Combine elapsed time, not per-round averages.
+struct DecodeSample: Codable, Equatable, Sendable {
+    let tokens: Int
+    let seconds: Double
+
+    var rate: Double? {
+        guard tokens > 0, seconds > 0 else { return nil }
+        let result = Double(tokens) / seconds
+        return result.isFinite ? result : nil
+    }
+
+    func adding(_ round: Self) -> Self {
+        Self(tokens: tokens + round.tokens, seconds: seconds + round.seconds)
+    }
 }
 
 struct LocalOptions: Sendable {
@@ -292,6 +312,7 @@ struct LocalOptions: Sendable {
     var onContext: @Sendable (ContextUsage) -> Void = { _ in }
     var adapter: LocalAdapter? = nil
     var compute = DesktopCompute()
+    var onDecode: @Sendable (DecodeSample) -> Void = { _ in }
 
     // Both runtimes renew the lease after a request. Backgrounding by itself
     // does not invalidate the model or the conversation.

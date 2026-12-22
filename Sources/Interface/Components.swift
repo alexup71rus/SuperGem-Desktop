@@ -261,12 +261,12 @@ struct ModelMenu: View {
                                 get: { chat.computeMode(for: model) },
                                 set: { chat.setComputeMode($0, for: model) }
                             )) {
-                                ForEach(DesktopCompute.Mode.allCases, id: \.self) { item in
+                                ForEach(chat.computeModes(for: model), id: \.self) { item in
                                     Text(item.rawValue).tag(item)
                                 }
                             }.pickerStyle(.inline)
                         }.disabled(chat.localGenerationActive)
-                        if mode == .cpu {
+                        if mode.usesCPUThreads {
                             Menu("Потоки CPU · \(chat.computeSettings(for: model).threads)") {
                                 CPUThreadPicker(chat: chat, model: model).pickerStyle(.inline)
                             }

@@ -161,6 +161,7 @@ struct ModelFile: Identifiable, Codable, Hashable, Sendable {
         if compact.contains("gemma4") { return .gemma4 }
         if compact.contains("gemma3") { return .gemma3 }
         if compact.contains("qwen35") { return .qwen35 }
+        if compact.contains("qwen3vl") { return .qwen3vl }
         if compact.contains("qwen3") { return .qwen3 }
         if compact.contains("gigachat3110ba18b") || compact.contains("gigachat31lightning") { return .gigachat }
         return .auto

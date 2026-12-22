@@ -31,6 +31,10 @@ actor LocalEngine {
     private(set) var reusedTokenCount = 0
 
     #if DEBUG
+    private(set) var lastLoadSeconds: Double = 0
+    private(set) var lastPrefillSeconds: Double = 0
+    private(set) var lastInputTokens: Int = 0
+
     var textThreadCounts: [Int32] {
         guard let context = loaded?.textContext?.pointer else { return [] }
         return [llama_n_threads(context), llama_n_threads_batch(context)]
@@ -96,21 +100,30 @@ actor LocalEngine {
     ) throws -> Reply {
         try cancellation.check()
         let threads = options.compute.threads
+        #if DEBUG
+        let loadStart = ProcessInfo.processInfo.systemUptime
+        let previousLoads = weightLoadCount
+        #endif
         let model = try load(file, compute: options.compute.mode, cancellation: cancellation, onLoad: options.onLoad)
+        #if DEBUG
+        lastLoadSeconds = weightLoadCount == previousLoads ? 0 : ProcessInfo.processInfo.systemUptime - loadStart
+        #endif
         guard family == .auto || family == model.family else { throw LocalEngineError.unsupported }
         try model.configureAdapter(options.adapter, cancellation: cancellation)
         let single = forceTool && messages.last?.role == "user" && tools.count == 1 ? tools.first : nil
         let first = (single?.schema["required"] as? [String])?.first
         let properties = single?.schema["properties"] as? [String: [String: Any]]
         let isQwen35 = model.family == .qwen35
-        let requestedThinking = thinking && model.supportsThinking
+        let requestedThinking = LocalPrompt.shouldThink(requested: thinking && model.supportsThinking,
+                                                       required: model.qwen3Thinking == .always,
+                                                       forcedTool: single?.name)
         let imageData = messages.filter { $0.role == "user" }.flatMap(\.images)
         let projector: VisionProjector?
         if imageData.isEmpty {
             model.visionProjector = nil
             projector = nil
         } else {
-            guard model.family == .lfm3 || model.family == .gemma4 || isQwen35 else {
+            guard model.family == .lfm3 || model.family == .gemma4 || model.family == .qwen3vl || isQwen35 else {
                 throw LocalEngineError.invalidProjector
             }
             guard let file = options.projector else { throw LocalEngineError.missingProjector }
@@ -122,6 +135,7 @@ actor LocalEngine {
             family: model.family, thinking: requestedThinking, lfmThinking: model.lfmThinking,
             forcedTool: single?.name,
             mediaMarker: projector.map { String(cString: mtmd_get_marker($0.pointer)) },
+            qwen3EmptyThought: model.qwen3Thinking == .toggle,
             gemma4EmptyThought: model.gemma4EmptyThought,
             lfm3AdditionalTools: model.lfm3AdditionalTools,
             firstStringArgument: first.flatMap { properties?[$0]?["type"] as? String == "string" ? $0 : nil },
@@ -209,6 +223,9 @@ actor LocalEngine {
             }
         }
 
+        #if DEBUG
+        let prefillStart = ProcessInfo.processInfo.systemUptime
+        #endif
         let promptLength: Int
         if let media {
             promptLength = try media.evaluate(context: context, batchSize: batchSize, cancellation: cancellation)
@@ -296,10 +313,33 @@ actor LocalEngine {
         if let prefix = prompt.forcedToolPrefix {
             try output.append(Array(prefix.utf8)) { _ in }
         }
+        // The first sample is available from prefill. Count only subsequent decode intervals.
+        var firstSample: TimeInterval?
+        var lastSample: TimeInterval = 0
+        var lastUpdate: TimeInterval = 0
+        defer {
+            if let firstSample, generated > 1 {
+                options.onDecode(.init(tokens: generated - 1, seconds: lastSample - firstSample))
+            }
+        }
         for offset in 0..<outputLimit {
             try cancellation.check()
             let token = llama_sampler_sample(output.generatingToolCall ? structured ?? sampler : sampler, context, -1)
             generated += 1
+            lastSample = ProcessInfo.processInfo.systemUptime
+            if let firstSample {
+                if lastSample - lastUpdate >= 0.4 {
+                    options.onDecode(.init(tokens: generated - 1, seconds: lastSample - firstSample))
+                    lastUpdate = lastSample
+                }
+            } else {
+                #if DEBUG
+                lastPrefillSeconds = lastSample - prefillStart
+                lastInputTokens = promptTokens - reusedTokenCount
+                #endif
+                firstSample = lastSample
+                lastUpdate = lastSample
+            }
             if generated.isMultiple(of: 16) { options.onUsage(promptTokens + generated) }
             let piece = try Self.piece(model.vocab, token)
             if model.family == .gigachat,
@@ -349,7 +389,7 @@ actor LocalEngine {
         let metalDevice = compute.usesGPU ? Self.metalDevice : nil
         if compute.usesGPU && metalDevice == nil { throw LocalEngineError.metalUnavailable }
         parameters.n_gpu_layers = compute.usesGPU ? -1 : 0
-        if !compute.usesGPU { parameters.use_extra_bufts = false }
+        if compute.usesCPUThreads { parameters.use_extra_bufts = false }
         parameters.progress_callback = { _, data in
             guard let data else { return true }
             return !Unmanaged<CancellationFlag>.fromOpaque(data).takeUnretainedValue().isCancelled
@@ -361,7 +401,19 @@ actor LocalEngine {
             var devices: [ggml_backend_dev_t?] = [metalDevice, nil]
             return devices.withUnsafeMutableBufferPointer { devices in
                 parameters.devices = devices.baseAddress
-                return llama_model_load_from_file(path, parameters)
+                guard compute == .hybrid else { return llama_model_load_from_file(path, parameters) }
+                // Same placement as llama.cpp --cpu-moe. Both the pattern and the
+                // sentinel-terminated override array must outlive the load call.
+                return #"\.ffn_(up|down|gate|gate_up)_(ch|)exps"#.withCString { pattern in
+                    let overrides = [
+                        llama_model_tensor_buft_override(pattern: pattern, buft: ggml_backend_cpu_buffer_type()),
+                        llama_model_tensor_buft_override(pattern: nil, buft: nil)
+                    ]
+                    return overrides.withUnsafeBufferPointer {
+                        parameters.tensor_buft_overrides = $0.baseAddress
+                        return llama_model_load_from_file(path, parameters)
+                    }
+                }
             }
         }
         guard let pointer else {
@@ -483,7 +535,9 @@ private final class DecodeContext {
         parameters.n_threads_batch = parameters.n_threads
         parameters.no_perf = true
         parameters.swa_full = false
-        parameters.op_offload = compute.usesGPU
+        // In hybrid mode keep expert matmuls on CPU. Otherwise the scheduler
+        // can copy their weights back to Metal on each prefill batch.
+        parameters.op_offload = compute == .gpu
         parameters.offload_kqv = compute.usesGPU
 
         guard let context = llama_init_from_model(model, parameters) else { throw LocalEngineError.context }
@@ -634,6 +688,7 @@ private final class Model {
     let compute: DesktopCompute.Mode
     let metalDevice: ggml_backend_dev_t?
     let gigaSystem: String?
+    let qwen3Thinking: ThinkingSupport
     let lfmThinking: Bool
     let lfm3Thinking: Bool
     let lfm3AdditionalTools: Bool
@@ -649,7 +704,7 @@ private final class Model {
     private var adapter: LoadedAdapter?
     private var adapterScale: Float = 0
 
-    var supportsThinking: Bool { family == .qwen3 || family == .qwen35 || lfmThinking || lfm3Thinking || gemma4Thinking }
+    var supportsThinking: Bool { qwen3Thinking != .none || family == .qwen35 || lfmThinking || lfm3Thinking || gemma4Thinking }
 
     init(pointer: OpaquePointer, url: URL, size: Int, modified: Date?, compute: DesktopCompute.Mode,
          metalDevice: ggml_backend_dev_t?) throws {
@@ -662,11 +717,20 @@ private final class Model {
         guard let vocab = llama_model_get_vocab(pointer) else { throw LocalEngineError.load }
         self.vocab = vocab
         let architecture = Self.metadata(pointer, "general.architecture")
+        if compute == .hybrid, (Int(Self.metadata(pointer, architecture + ".expert_count")) ?? 0) < 2 {
+            throw SuperGemError("Для гибридного режима нужна модель с несколькими экспертами.")
+        }
+        let template = llama_model_chat_template(pointer, nil).map { String(cString: $0) } ?? ""
         let chat = try ModelFamily.localFormat(
             architecture: architecture, tokenizer: Self.metadata(pointer, "tokenizer.ggml.pre"),
-            template: llama_model_chat_template(pointer, nil).map { String(cString: $0) } ?? ""
+            template: template
         )
         family = chat.family
+        let basename = Self.metadata(pointer, "general.basename")
+        qwen3Thinking = family.usesQwen3ChatTemplate ? ModelMetadata.qwenThinking(
+            template: template, name: basename.isEmpty ? Self.metadata(pointer, "general.name") : basename,
+            fineTune: Self.metadata(pointer, "general.finetune")
+        ) : .none
         gigaSystem = chat.gigaSystem
         let format = LocalModelFormat(pointer, url: url, family: family)
         lfmThinking = format.lfmThinking
@@ -1146,7 +1210,8 @@ private final class VisionProjector {
             try cancellation.check()
             throw LocalEngineError.invalidProjector
         }
-        guard mtmd_support_vision(loaded), (model.family != .qwen35 || mtmd_decode_use_mrope(loaded)),
+        let requiresMRoPE = model.family == .qwen3vl || model.family == .qwen35
+        guard mtmd_support_vision(loaded), (!requiresMRoPE || mtmd_decode_use_mrope(loaded)),
               !cancellation.isCancelled else {
             mtmd_free(loaded)
             try cancellation.check()

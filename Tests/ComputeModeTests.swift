@@ -11,9 +11,12 @@ private actor ComputeRecordingEngine: ChatInference {
                   forceTool: Bool, options: LocalOptions, onText: @escaping @Sendable (String) -> Void) async throws -> Reply {
         modes.append(options.compute.mode)
         threads.append(options.compute.threads)
+        options.onDecode(.init(tokens: 2, seconds: 0.1))
         if modes.count == 1 {
+            options.onDecode(.init(tokens: 8, seconds: 0.5))
             return Reply(text: "", calls: [.init(name: "fact_add", arguments: ["text": "Test"])])
         }
+        options.onDecode(.init(tokens: 12, seconds: 1.5))
         let text = "Done"
         onText(text)
         return Reply(text: text)
@@ -29,6 +32,9 @@ final class ComputeModeTests: XCTestCase {
         let engine = ComputeRecordingEngine()
         let session = data.session(engine)
 
+        XCTAssertEqual(session.computeModes(for: first), [.cpu, .gpu])
+        session.setComputeMode(.hybrid, for: first)
+        XCTAssertEqual(session.computeMode(for: first), .cpu)
         let legacy = min(3, DesktopCompute.maximum)
         data.defaults.set(legacy, forKey: "local.cpuThreads")
         let picker = CPUThreadPicker(chat: session, model: first)
@@ -43,13 +49,16 @@ final class ComputeModeTests: XCTestCase {
 
         let otherFile = data.root.appending(path: "Other.gguf")
         try modelFixture(strings: ["general.architecture": "qwen35moe", "general.name": "Other"],
-                         integers: ["qwen35moe.context_length": 32768]).write(to: otherFile)
+                         integers: ["qwen35moe.context_length": 32768, "qwen35moe.expert_count": 64]).write(to: otherFile)
         try await data.models.importModel(otherFile)
         try await data.wait { !data.models.checkingModel }
         let other = try XCTUnwrap(data.models.installed.first { $0.id != first.id })
         data.models.selectLocal(other)
         XCTAssertEqual(session.computeMode(for: other), .cpu)
         XCTAssertEqual(session.computeSettings(for: other).threads, Int32(legacy))
+        XCTAssertTrue(session.computeModes(for: other).contains(.hybrid))
+        session.setComputeMode(.hybrid, for: other)
+        XCTAssertEqual(data.session(engine).computeMode(for: other), .hybrid)
         session.setCPUThreads(DesktopCompute.maximum, for: other)
         session.setCPUThreads(0, for: other)
         XCTAssertEqual(session.computeSettings(for: other).threads, Int32(DesktopCompute.maximum))
@@ -67,11 +76,16 @@ final class ComputeModeTests: XCTestCase {
         session.answer(true)
         try await data.wait { !session.busy }
         XCTAssertEqual(session.items.last?.text, "Done")
+        let answer = try XCTUnwrap(session.items.last)
+        XCTAssertEqual(answer.decode?.rate, 10)
+        XCTAssertEqual(try JSONDecoder().decode(ChatItem.self, from: JSONEncoder().encode(answer)).decode,
+                       DecodeSample(tokens: 20, seconds: 2))
 
         session.toolsEnabled = false
         session.draft = "Answer again"
         session.send()
         try await data.wait { !session.busy }
+        XCTAssertEqual(session.items.last?.decode?.rate, 8)
         let modes = await engine.modes
         XCTAssertEqual(modes, [.gpu, .gpu, .cpu])
         let counts = await engine.threads

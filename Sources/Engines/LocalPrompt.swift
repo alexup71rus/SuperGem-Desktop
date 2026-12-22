@@ -34,12 +34,18 @@ enum LocalEngineError: LocalizedError {
 }
 
 struct LocalPrompt {
+    // A forced tool call starts with its own prefix, outside a reasoning block.
+    static func shouldThink(requested: Bool, required: Bool, forcedTool: String?) -> Bool {
+        forcedTool == nil && (required || requested)
+    }
+
     let family: ModelFamily
     let thinking: Bool
     let lfmThinking: Bool
     var continuesToolTurn = false
     var forcedTool: String?
     var mediaMarker: String?
+    var qwen3EmptyThought = false
     var gemma4EmptyThought = false
     var lfm3AdditionalTools = false
 
@@ -66,7 +72,7 @@ struct LocalPrompt {
         if family == .lfm { return callMarkers.0 + "[" + forcedTool + "(" }
         if (family == .lfm3 || family == .qwen35) && !thinking { return xmlToolCallStart(forcedTool) }
         if family == .gemma4 && !thinking { return callMarkers.0 + "call:" + forcedTool + "{" }
-        if family == .gemma3 || (family == .qwen3 && !thinking) {
+        if family == .gemma3 || (family.usesQwen3ChatTemplate && !thinking) {
             let opening = callMarkers.0 + "\n{\"name\":\"\(forcedTool)\",\"arguments\":{"
             if family == .gemma3, let firstStringArgument, let key = try? Self.json(firstStringArgument) {
                 return opening + key + ":\""
@@ -90,7 +96,7 @@ struct LocalPrompt {
     }
 
     var startsInsideThought: Bool {
-        thinking && (family == .lfm3 || family == .qwen3 || family == .qwen35 || (family == .gemma4 && continuesToolTurn))
+        thinking && (family == .lfm3 || family.usesQwen3ChatTemplate || family == .qwen35 || (family == .gemma4 && continuesToolTurn))
     }
 
     func render(system: [Turn], conversation: [Turn], tools: [ToolSpec]) throws -> String {
@@ -117,7 +123,7 @@ struct LocalPrompt {
             }
             if family == .lfm {
                 instruction += "\nList of tools: " + (try Self.json(definitions))
-            } else if family == .qwen3 {
+            } else if family.usesQwen3ChatTemplate {
                 let declarations = try definitions.map(Self.json).joined(separator: "\n")
                 instruction += """
 
@@ -163,7 +169,7 @@ struct LocalPrompt {
                 let calls = try formatCalls(turn.calls)
                 Self.append(("assistant", Self.escape(turn.text) + calls), to: &messages)
             case "user":
-                Self.append(("user", Self.escape(turn.text)), to: &messages)
+                Self.append(("user", imageMarkers(for: turn) + Self.escape(turn.text)), to: &messages)
             default: break
             }
         }
@@ -181,9 +187,9 @@ struct LocalPrompt {
                 prompt += chatML(messages) + "<|im_start|>assistant\n"
             }
             return prompt + (forcedToolPrefix ?? "")
-        case .qwen3:
+        case .qwen3, .qwen3vl:
             if !instruction.isEmpty { messages.insert(("system", instruction), at: 0) }
-            let thoughtPrefix = thinking ? "<think>\n" : "<think>\n\n</think>\n\n"
+            let thoughtPrefix = thinking ? "<think>\n" : (qwen3EmptyThought ? "<think>\n\n</think>\n\n" : "")
             return chatML(messages) + "<|im_start|>assistant\n" + thoughtPrefix + (forcedToolPrefix ?? "")
         case .gemma3:
             if !instruction.isEmpty {

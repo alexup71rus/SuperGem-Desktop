@@ -7,22 +7,87 @@ struct Transcript: View {
     @State private var follow = true
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var nearEnd = true
+    @State private var scrolling = false
+    @Namespace private var end
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: quick ? 17 : 23) {
-                ForEach(chat.items) { item in
-                    MessageRow(item: item, responding: chat.busy && chat.approval == nil && chat.items.last?.id == item.id,
-                               awaitingApproval: chat.approval != nil && chat.items.last?.id == item.id, quick: quick)
-                        .frame(maxWidth: 706, alignment: item.user ? .trailing : .leading)
-                        .frame(maxWidth: .infinity)
+        if quick {
+            quickHistory
+        } else {
+            mainHistory
+        }
+    }
+
+    private func row(_ item: ChatItem) -> some View {
+        MessageRow(item: item, responding: chat.busy && chat.approval == nil && chat.items.last?.id == item.id,
+                   awaitingApproval: chat.approval != nil && chat.items.last?.id == item.id, quick: quick)
+            .frame(maxWidth: 706, alignment: item.user ? .trailing : .leading)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var quickHistory: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                // Panel height must come from measured rows, never a lazy estimate
+                // that changes when a long reply or a tool trace enters the viewport.
+                VStack(alignment: .leading, spacing: 13) {
+                    let items = chat.items
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index == 0 || item.createdAt.timeIntervalSince(items[index - 1].createdAt) > 1800 {
+                            Text(item.createdAt, format: .dateTime.day().month().hour().minute())
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        row(item)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 8)
+                .id(end)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    app.fitTranscript(height)
                 }
             }
-            .padding(.horizontal, quick ? 7 : 28)
-            .padding(.vertical, quick ? 8 : 18)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if quick { app.fitTranscript(height) }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollPhaseChange { _, phase in
+                scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                if scrolling { follow = false }
+                if phase == .idle { follow = nearEnd }
             }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY <= 1
+            } action: { _, atEnd in
+                nearEnd = atEnd
+                if atEnd && !scrolling { follow = true }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
+                if chat.busy && follow && !scrolling { reader.scrollTo(end, anchor: .bottom) }
+            }
+            .onChange(of: chat.items.count) { _, _ in
+                follow = true
+                reader.scrollTo(end, anchor: .bottom)
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 8)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                jumpButton { reader.scrollTo(end, anchor: .bottom) }
+            }
+        }
+    }
+
+    private var mainHistory: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 23) {
+                ForEach(chat.items) { row($0) }
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 18)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.top, for: .alignment)
@@ -45,15 +110,22 @@ struct Transcript: View {
             position.scrollTo(edge: .bottom)
         }
         .overlay(alignment: .bottom) {
-            if !nearEnd && !follow {
-                Button { follow = true; position.scrollTo(edge: .bottom) } label: {
-                    Image(systemName: "arrow.down").frame(width: 29, height: 29)
-                }
-                .buttonStyle(.plain)
-                .background(.regularMaterial, in: Circle()).shadow(color: .black.opacity(0.13), radius: 4)
-                .help("К последнему ответу")
-                .padding(.bottom, 6)
+            jumpButton { position.scrollTo(edge: .bottom) }
+        }
+    }
+
+    @ViewBuilder private func jumpButton(_ scroll: @escaping () -> Void) -> some View {
+        if !nearEnd && !follow {
+            Button { follow = true; scroll() } label: {
+                Image(systemName: "arrow.down").frame(width: 29, height: 29)
             }
+            .buttonStyle(.plain)
+            .background(quick ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial),
+                        in: Circle())
+            .overlay(Circle().strokeBorder(.primary.opacity(quick ? 0.14 : 0)).allowsHitTesting(false))
+            .shadow(color: .black.opacity(0.13), radius: 4)
+            .help("К последнему ответу")
+            .padding(.bottom, 6)
         }
     }
 }
@@ -82,7 +154,7 @@ private struct MessageRow: View {
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .font(.system(size: quick ? 14 : 15)).lineSpacing(2)
                     .padding(.horizontal, 15).padding(.vertical, 10)
-                    .background(Color.accentColor.opacity(0.105), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(Color.accentColor.opacity(quick ? 0.21 : 0.105), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .contextMenu { Button("Скопировать", action: copy) }
                     .padding(.leading, quick ? 14 : 70)
             } else {
@@ -102,13 +174,19 @@ private struct MessageRow: View {
                     .background(.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 }
                 if !item.text.isEmpty {
-                    if responding {
-                        Text(verbatim: item.text).textSelection(.enabled)
-                            .font(.system(size: quick ? 14 : 15)).lineSpacing(3)
-                    } else {
-                        AnswerText(text: item.text, quick: quick)
-                            .tint(.accentForeground)
+                    Group {
+                        if responding {
+                            Text(verbatim: item.text).textSelection(.enabled)
+                                .font(.system(size: quick ? 14 : 15)).lineSpacing(3)
+                        } else {
+                            AnswerText(text: item.text, quick: quick)
+                                .tint(.accentForeground)
+                        }
                     }
+                    .padding(.horizontal, quick ? 13 : 0)
+                    .padding(.vertical, quick ? 10 : 0)
+                    .background(.primary.opacity(quick ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .padding(.trailing, quick ? 12 : 0)
                 }
                 ForEach(item.artifacts) { card in
                     if quick {
@@ -146,9 +224,18 @@ private struct MessageRow: View {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 }
-                if !responding && !item.text.isEmpty {
-                    RoundButton(copied ? "checkmark" : "doc.on.doc", copied ? "Скопировано" : "Скопировать ответ",
-                                diameter: 24, action: copy).foregroundStyle(.secondary)
+                if !awaitingApproval && (item.decode?.rate != nil || (!responding && !item.text.isEmpty)) {
+                    HStack(spacing: 8) {
+                        if !responding && !item.text.isEmpty {
+                            RoundButton(copied ? "checkmark" : "doc.on.doc", copied ? "Скопировано" : "Скопировать ответ",
+                                        diameter: 24, action: copy)
+                        }
+                        if let rate = item.decode?.rate {
+                            Text("\(rate.formatted(.number.precision(.fractionLength(1)))) ток/с")
+                                .font(.caption.monospacedDigit())
+                                .help("Средняя скорость генерации без загрузки модели, чтения запроса и ожидания инструментов")
+                        }
+                    }.foregroundStyle(.secondary)
                 }
             }
         }

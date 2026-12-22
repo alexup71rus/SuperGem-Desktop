@@ -15,8 +15,10 @@ struct DesktopCompute: Sendable {
     enum Mode: String, CaseIterable, Sendable {
         case cpu = "CPU"
         case gpu = "GPU"
+        case hybrid = "CPU + GPU"
 
-        var usesGPU: Bool { self == .gpu }
+        var usesGPU: Bool { self != .cpu }
+        var usesCPUThreads: Bool { self != .gpu }
     }
 
     private static let modePreferencePrefix = "local.compute."
@@ -47,7 +49,7 @@ struct DesktopCompute: Sendable {
         let legacy = defaults.integer(forKey: preference)
         let fallback = (1...maximum).contains(legacy) ? legacy : defaultThreads
         let value = defaults.integer(forKey: preference + "." + modelID)
-        return Self(mode: mode, threads: mode == .cpu && value > 0 ? value : fallback)
+        return Self(mode: mode, threads: mode.usesCPUThreads && value > 0 ? value : fallback)
     }
 
     static func setThreads(_ count: Int, for modelID: String, defaults: UserDefaults = .standard) {

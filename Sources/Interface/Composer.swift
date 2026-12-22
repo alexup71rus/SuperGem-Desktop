@@ -96,11 +96,12 @@ struct Composer: View {
                 }
             }
         }
-        .padding(quick ? 9 : 12)
+        .padding(.horizontal, quick ? 6 : 12)
+        .padding(.vertical, quick ? 4 : 12)
         .background {
-            let frame = RoundedRectangle(cornerRadius: quick ? 26 : 23, style: .continuous)
-            frame.fill(quick ? Color.primary.opacity(0.055) : Color(nsColor: .controlBackgroundColor))
-                .overlay(frame.strokeBorder(.primary.opacity(0.13), lineWidth: 1))
+            let frame = RoundedRectangle(cornerRadius: quick ? 20 : 23, style: quick ? .circular : .continuous)
+            frame.fill(quick ? Color.primary.opacity(0.065) : Color(nsColor: .controlBackgroundColor))
+                .overlay(frame.strokeBorder(.primary.opacity(quick ? 0.19 : 0.13), lineWidth: quick ? 0.75 : 1))
                 .shadow(color: .black.opacity(quick ? 0 : 0.045), radius: 8, y: 3)
         }
         .fileImporter(isPresented: $adding, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in

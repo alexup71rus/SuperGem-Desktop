@@ -234,6 +234,7 @@ struct ChatItem: Identifiable, Codable {
     private(set) var createdAt = Date()
     var reasoning = ""
     var reasoningDuration: TimeInterval?
+    var decode: DecodeSample?
     var isReasoning = false
     var status: String?
     var toolTurns: [Turn] = []
@@ -493,15 +494,20 @@ final class ChatSession: ObservableObject {
         DesktopCompute.load(for: model.id, defaults: defaults)
     }
 
+    func computeModes(for model: ModelFile) -> [DesktopCompute.Mode] {
+        catalog.installedCapabilities(model)?.hasExperts == true ? DesktopCompute.Mode.allCases : [.cpu, .gpu]
+    }
+
     func setCPUThreads(_ count: Int, for model: ModelFile) {
-        guard catalog.current?.id == model.id, computeMode(for: model) == .cpu,
+        guard catalog.current?.id == model.id, computeMode(for: model).usesCPUThreads,
               (1...DesktopCompute.maximum).contains(count), count != Int(computeSettings(for: model).threads) else { return }
         objectWillChange.send()
         DesktopCompute.setThreads(count, for: model.id, defaults: defaults)
     }
 
     func setComputeMode(_ mode: DesktopCompute.Mode, for model: ModelFile) {
-        guard !localGenerationActive, catalog.current?.id == model.id, mode != computeMode(for: model) else { return }
+        guard !localGenerationActive, catalog.current?.id == model.id,
+              computeModes(for: model).contains(mode), mode != computeMode(for: model) else { return }
         objectWillChange.send()
         DesktopCompute.setMode(mode, for: model.id, defaults: defaults)
         if let local = engine as? LocalEngine {
@@ -1555,13 +1561,16 @@ final class ChatSession: ObservableObject {
         }
     }
 
-    private enum Event { case loading, text(String), reasoning(String), usage(Int), progress(Int, Int), context(ContextUsage) }
+    private enum Event { case loading, text(String), reasoning(String), usage(Int), decode(DecodeSample), progress(Int, Int), context(ContextUsage) }
 
     private func generate(_ request: GenerationRequest, messages: [Turn], tools: [ToolSpec],
                           forceTool: Bool, streamText: Bool, canCompact: Bool, measurement: inout ContextUsage?) async throws -> Reply {
         let row = items.count - 1
         items[row].status = request.remote == nil ? "Обрабатываю запрос…" : "Жду ответ сервера…"
         let initialText = items[row].text
+        // Every callback reports the cumulative value for this round. Count prior tool
+        // rounds once, without the time the tool ran or waited for approval.
+        let priorDecode = items[row].decode
         let (stream, sink) = AsyncStream<Event>.makeStream()
         var measuredContext: ContextUsage?
         let reader = Task { @MainActor in
@@ -1593,6 +1602,8 @@ final class ChatSession: ObservableObject {
                     items[row].status = nil
                     items[row].isReasoning = true
                     items[row].reasoning += value
+                case let .decode(sample):
+                    items[row].decode = priorDecode?.adding(sample) ?? sample
                 case let .usage(tokens):
                     usage = tokens
                     if loading {
@@ -1612,7 +1623,8 @@ final class ChatSession: ObservableObject {
                                    onUsage: { sink.yield(.usage($0)) }, autoCompact: canCompact,
                                    onPrefill: { sink.yield(.progress($0, $1)) },
                                    onLoad: { sink.yield(.loading) }, onContext: { sink.yield(.context($0)) },
-                                   adapter: request.adapter, compute: request.compute)
+                                   adapter: request.adapter, compute: request.compute,
+                                   onDecode: { sink.yield(.decode($0)) })
         do {
             let reply: Reply
             if let profile = request.remote {

@@ -21,12 +21,12 @@ enum QuickPanelLayout {
     static let side: CGFloat = 12
     static let header: CGFloat = 32
     static let gap: CGFloat = 6
-    static let initialControls: CGFloat = 51
+    static let initialControls: CGFloat = 41
 
     static func size(available: CGSize, controls: CGFloat, transcript: CGFloat?) -> CGSize {
         let body = transcript.map { $0 + gap } ?? 0
         let height = top + header + gap + controls + bottom + body
-        return CGSize(width: min(available.width - 16, transcript == nil ? width : 440),
+        return CGSize(width: min(available.width - 16, width),
                       height: min(available.height - 16, 650, height))
     }
 }
@@ -187,7 +187,7 @@ final class ApplicationController: NSObject, NSApplicationDelegate, ObservableOb
     }
 
     func fitTranscript(_ height: CGFloat) {
-        let next = min(406, max(125, ceil(height) + 10))
+        let next = min(512, max(125, ceil(height) + 10))
         guard next != transcriptHeight else { return }
         transcriptHeight = next
         resizePanel()

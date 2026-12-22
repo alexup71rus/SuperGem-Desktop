@@ -243,4 +243,41 @@ final class ModelCatalogTests: XCTestCase {
     @MainActor func testCatalog() async throws {
         try await runDesktopModelSmoke()
     }
+
+    @MainActor func testReferencedQwen3VLUsesChatMLWithOptionalVision() async throws {
+        let fixture = try ChatFixture()
+        defer { fixture.close() }
+        let weight = fixture.root.appending(path: "Qwen3-VL-4B-Instruct-Uncensored-Q8_0.gguf")
+        let projector = fixture.root.appending(path: "mmproj-Qwen3-VL-4B-Instruct.gguf")
+        try modelFixture(strings: [
+            "general.architecture": "qwen3vl",
+            "general.name": "Qwen3-VL-4B-Instruct-Uncensored",
+            "tokenizer.ggml.pre": "qwen2"
+        ], integers: ["qwen3vl.context_length": 32768]).write(to: weight)
+        try modelFixture(strings: [
+            "general.architecture": "clip",
+            "general.basename": "Qwen3-Vl-4B-Instruct",
+            "clip.projector_type": "qwen3vl_merger"
+        ], integers: ["clip.has_vision_encoder": 1]).write(to: projector)
+
+        try await fixture.models.importModel(weight)
+        let model = try XCTUnwrap(fixture.models.current)
+        XCTAssertEqual(model.family, .qwen3vl)
+        XCTAssertEqual(model.localURL, weight.resolvingSymlinksInPath())
+        XCTAssertEqual(fixture.models.capabilities.thinking, .none)
+        XCTAssertFalse(fixture.models.capabilities.vision)
+
+        var prompt = LocalPrompt(family: model.family, thinking: false, lfmThinking: false)
+        let text = try prompt.render(system: [], conversation: [.init(role: "user", text: "Опиши изображение")], tools: [])
+        XCTAssertEqual(text, "<|im_start|>user\nОпиши изображение<|im_end|>\n<|im_start|>assistant\n")
+
+        try await fixture.models.setProjector(projector, for: model)
+        XCTAssertTrue(fixture.models.capabilities.vision)
+        XCTAssertEqual(fixture.models.current?.projectorURL, projector.resolvingSymlinksInPath())
+        XCTAssertEqual(fixture.models.installed.map(\.id), [model.id])
+        prompt.mediaMarker = "<__media__>"
+        let image = Turn(role: "user", text: "Опиши изображение", images: [Data([0])])
+        let vision = try prompt.render(system: [], conversation: [image], tools: [])
+        XCTAssertEqual(vision, "<|im_start|>user\n<__media__>Опиши изображение<|im_end|>\n<|im_start|>assistant\n")
+    }
 }

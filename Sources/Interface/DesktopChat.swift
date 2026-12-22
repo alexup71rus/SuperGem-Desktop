@@ -224,16 +224,22 @@ private struct QuickSurface: ViewModifier {
     let solid: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        if #available(macOS 26, *), !solid {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(Color(nsColor: .windowBackgroundColor).opacity(solid ? 1 : 0.65))
-                .background(MaterialBackdrop(material: .popover))
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(.primary.opacity(0.15)))
-        }
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        // Keep one persistent behind-window blur, independent of scrolling overlays.
+        content
+            .background(Color(nsColor: .windowBackgroundColor).opacity(solid ? 1 : 0.22))
+            .background {
+                if !solid {
+                    MaterialBackdrop(material: .popover).allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(
+                    .linearGradient(colors: [.white.opacity(0.28), .primary.opacity(0.10), .white.opacity(0.17)],
+                                    startPoint: .top, endPoint: .bottom), lineWidth: 0.75
+                ).allowsHitTesting(false)
+            }
     }
 }
 
