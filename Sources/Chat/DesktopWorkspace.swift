@@ -220,7 +220,7 @@ final class DesktopWorkspace: ObservableObject {
     }
 
     func attachImage(_ data: Data) {
-        readAttachments(count: 1) { [try Attachment.photo(data, name: "Из буфера.png")] }
+        readAttachments(count: 1) { [try Attachment.photo(data, name: "Из буфера")] }
     }
 
     func attach(_ urls: [URL]) {

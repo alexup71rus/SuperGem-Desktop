@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A plain-text editor preserves IME composition and the standard macOS editing shortcuts.
 struct MessageEditor: NSViewRepresentable {
@@ -37,7 +38,29 @@ struct MessageEditor: NSViewRepresentable {
             }
         }
 
+        var pasteboard: NSPasteboard = .general
+        private static let imageTypes: [NSPasteboard.PasteboardType] = {
+            let identifiers = CGImageSourceCopyTypeIdentifiers() as? [String] ?? []
+            return [.png] + identifiers.compactMap { identifier in
+                guard let type = UTType(identifier), type.conforms(to: .image),
+                      type != .png, type != .tiff else { return nil }
+                return NSPasteboard.PasteboardType(identifier)
+            } + [.tiff]
+        }()
+
+        // Plain NSTextView disables Paste for image-only clipboards before dispatching ⌘V.
+        override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+            if item.action == #selector(paste(_:)), isEditable,
+               pasteboard.availableType(from: Self.imageTypes + [.fileURL]) != nil { return true }
+            return super.validateMenuItem(item)
+        }
+
         override func keyDown(with event: NSEvent) {
+            if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control,
+               (event.charactersIgnoringModifiers == "v" || event.keyCode == 9), isEditable, !hasMarkedText() {
+                if !event.isARepeat { paste(self) }
+                return
+            }
             if (event.keyCode == 36 || event.keyCode == 76) && !hasMarkedText() {
                 if event.modifierFlags.intersection([.option, .shift]).isEmpty {
                     if !event.isARepeat { submit?() }
@@ -46,11 +69,11 @@ struct MessageEditor: NSViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let pasteboard = NSPasteboard.general
+            guard isEditable else { return }
             if let files = pasteboard.readObjects(forClasses: [NSURL.self],
                      options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty {
                 attach?(files)
-            } else if let image = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
+            } else if let type = pasteboard.availableType(from: Self.imageTypes), let image = pasteboard.data(forType: type) {
                 pasteImage?(image)
             } else { pasteAsPlainText(sender) }
         }
