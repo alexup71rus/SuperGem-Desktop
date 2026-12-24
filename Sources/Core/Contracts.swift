@@ -7,7 +7,7 @@ struct SuperGemError: LocalizedError {
 }
 
 enum ModelFamily: String, Codable, CaseIterable, Sendable {
-    case lfm, lfm3, gemma3, gemma4, qwen3, qwen3vl, qwen35, gigachat, auto
+    case lfm, lfm3, gemma3, gemma4, qwen3, qwen3vl, qwen35, gigachat, joyCaption, auto
 
     static func localFamily(architecture: String) -> ModelFamily? {
         switch architecture {
@@ -23,9 +23,15 @@ enum ModelFamily: String, Codable, CaseIterable, Sendable {
     }
 
     // GigaChat Lightning shares the DeepSeek tensor layout, but has its own chat template.
-    static func localFormat(architecture: String, tokenizer: String, template: String) throws
+    static func localFormat(architecture: String, tokenizer: String, template: String, name: String = "") throws
         -> (family: ModelFamily, gigaSystem: String?) {
         if let family = localFamily(architecture: architecture) { return (family, nil) }
+        if architecture == "llama", tokenizer == "llama-bpe", isJoyCaptionName(name),
+           ["<|start_header_id|>", "<|end_header_id|>", "<|eot_id|>",
+            "<|reserved_special_token_70|><|reserved_special_token_69|><|reserved_special_token_71|>"]
+            .allSatisfy(template.contains) {
+            return (.joyCaption, nil)
+        }
         guard architecture == "deepseek2", tokenizer == "gigachat",
               template.contains("<|role_sep|>"), template.contains("<|message_sep|>"),
               template.contains("<|function_call|>"),
@@ -53,8 +59,14 @@ enum ModelFamily: String, Codable, CaseIterable, Sendable {
     var supportsStudioAdapter: Bool {
         switch self {
         case .lfm, .lfm3, .gemma3, .gemma4, .qwen3, .qwen35: true
-        case .auto, .gigachat, .qwen3vl: false
+        case .auto, .gigachat, .qwen3vl, .joyCaption: false
         }
+    }
+
+    var supportsTools: Bool { self != .joyCaption }
+
+    static func isJoyCaptionName(_ name: String) -> Bool {
+        name.lowercased().filter { $0.isLetter || $0.isNumber }.contains("joycaptionbetaone")
     }
 
     var usesQwen3ChatTemplate: Bool { self == .qwen3 || self == .qwen3vl }

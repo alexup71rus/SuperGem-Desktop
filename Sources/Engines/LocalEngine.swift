@@ -110,6 +110,7 @@ actor LocalEngine {
         #endif
         guard family == .auto || family == model.family else { throw LocalEngineError.unsupported }
         try model.configureAdapter(options.adapter, cancellation: cancellation)
+        let tools = model.family.supportsTools ? tools : []
         let single = forceTool && messages.last?.role == "user" && tools.count == 1 ? tools.first : nil
         let first = (single?.schema["required"] as? [String])?.first
         let properties = single?.schema["properties"] as? [String: [String: Any]]
@@ -117,13 +118,21 @@ actor LocalEngine {
         let requestedThinking = LocalPrompt.shouldThink(requested: thinking && model.supportsThinking,
                                                        required: model.qwen3Thinking == .always,
                                                        forcedTool: single?.name)
-        let imageData = messages.filter { $0.role == "user" }.flatMap(\.images)
+        let imageData: [Data]
+        if model.family == .joyCaption {
+            guard let user = messages.last(where: { $0.role == "user" }), user.images.count == 1 else {
+                throw LocalEngineError.invalidImage
+            }
+            imageData = user.images
+        } else {
+            imageData = messages.filter { $0.role == "user" }.flatMap(\.images)
+        }
         let projector: VisionProjector?
         if imageData.isEmpty {
             model.visionProjector = nil
             projector = nil
         } else {
-            guard model.family == .lfm3 || model.family == .gemma4 || model.family == .qwen3vl || isQwen35 else {
+            guard model.family == .lfm3 || model.family == .gemma4 || model.family == .qwen3vl || model.family == .joyCaption || isQwen35 else {
                 throw LocalEngineError.invalidProjector
             }
             guard let file = options.projector else { throw LocalEngineError.missingProjector }
@@ -721,14 +730,15 @@ private final class Model {
             throw SuperGemError("Для гибридного режима нужна модель с несколькими экспертами.")
         }
         let template = llama_model_chat_template(pointer, nil).map { String(cString: $0) } ?? ""
+        let basename = Self.metadata(pointer, "general.basename")
+        let name = basename.isEmpty ? Self.metadata(pointer, "general.name") : basename
         let chat = try ModelFamily.localFormat(
             architecture: architecture, tokenizer: Self.metadata(pointer, "tokenizer.ggml.pre"),
-            template: template
+            template: template, name: name
         )
         family = chat.family
-        let basename = Self.metadata(pointer, "general.basename")
         qwen3Thinking = family.usesQwen3ChatTemplate ? ModelMetadata.qwenThinking(
-            template: template, name: basename.isEmpty ? Self.metadata(pointer, "general.name") : basename,
+            template: template, name: name,
             fineTune: Self.metadata(pointer, "general.finetune")
         ) : .none
         gigaSystem = chat.gigaSystem

@@ -138,7 +138,7 @@ private struct MainConversation: View {
             .padding(.horizontal, 28).padding(.bottom, empty ? 0 : 20)
             .padding(.top, empty ? 0 : 6)
             if empty {
-                if models.hasSelection && chat.toolsEnabled {
+                if models.hasSelection && chat.modelSupportsTools && chat.toolsEnabled {
                     Shortcuts(skills: skills, chat: chat)
                         .padding(.horizontal, 18)
                         .padding(.top, 16)

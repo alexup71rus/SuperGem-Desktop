@@ -76,7 +76,7 @@ final class LocalModelServer: ObservableObject {
         }
     }
 
-    var model: ModelFile? { models.installed.first { $0.id == modelID && models.canUse($0) } }
+    var model: ModelFile? { models.usableModel(id: modelID) }
     var address: LocalAddress? { addresses.first { $0.id == interface } }
     var port: UInt16? { UInt16(portText).flatMap { $0 >= 1024 ? $0 : nil } }
     var canStart: Bool { address != nil && model != nil && port != nil && !requested }
@@ -154,15 +154,23 @@ final class LocalModelServer: ObservableObject {
             phase = .waiting
             return
         }
+        guard let capabilities = models.installedCapabilities(model) else {
+            if service == nil { phase = .starting }
+            return
+        }
+        if model.family == .joyCaption && !capabilities.vision {
+            failed("Подключите модуль зрения JoyCaption в списке моделей.")
+            return
+        }
         guard service == nil else { return }
-        guard models.installedCapabilities(model) != nil else { phase = .starting; return }
         phase = .starting
         do {
             let key = try credential.read() ?? credential.newKey()
             let serving = model.id
             let server = try LocalHTTPServer(address: address, port: port, key: key) { [weak self] inference in
                 guard let self, self.modelID == serving, self.requested,
-                      let selected = self.model, let capabilities = self.models.installedCapabilities(selected)
+                      let selected = self.model, let capabilities = self.models.installedCapabilities(selected),
+                      selected.family != .joyCaption || capabilities.vision
                 else { throw LocalRequest.unavailable }
                 if inference && self.workspace.chat.localGenerationActive { throw LocalRequest.busy }
                 // A server request shares the weight cache, never a ChatSession, its prompt or its tools.

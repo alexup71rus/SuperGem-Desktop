@@ -174,8 +174,10 @@ final class ModelCatalog: ObservableObject {
     private var downloaded: [ModelFile] = []
     private var references: [ModelFile] = []
     static let remote = "external"
-    var current: ModelFile? {
-        guard var model = installed.first(where: { $0.id == selection }), canUse(model) else { return nil }
+    var current: ModelFile? { usableModel(id: selection) }
+
+    func usableModel(id: String) -> ModelFile? {
+        guard var model = installed.first(where: { $0.id == id }), canUse(model) else { return nil }
         if let inspection = profiles[model.id] { model.family = inspection.family }
         return model
     }

@@ -360,7 +360,8 @@ final class ChatSession: ObservableObject {
     private var selectedRemote: RemoteProfile? { catalog.isRemote ? catalog.remoteProfile : nil }
     private var studioAdapterModel: ModelFile? {
         #if canImport(llama)
-        guard let model = catalog.current, !model.isLiteRT, model.weight.hasValidSHA256 else { return nil }
+        guard let model = catalog.current, model.family != .joyCaption,
+              !model.isLiteRT, model.weight.hasValidSHA256 else { return nil }
         return model
         #else
         return nil
@@ -378,11 +379,12 @@ final class ChatSession: ObservableObject {
     var localGenerationActive: Bool { busy || improvingSkill }
     var studioAdapterControlsDisabled: Bool { localGenerationActive }
     private var runtime: SkillRuntime { SkillRuntime(hub: hub, library: skills, active: active) }
-    var availableTools: [ToolSpec] { hub.specs() + runtime.bindings.map(\.spec) }
+    var modelSupportsTools: Bool { catalog.current?.family.supportsTools ?? true }
+    var availableTools: [ToolSpec] { modelSupportsTools ? hub.specs() + runtime.bindings.map(\.spec) : [] }
     var availableSkills: [SkillInfo] { skills.enabledSkills }
 
     func isSkillAvailable(_ id: String) -> Bool {
-        guard let info = availableSkills.first(where: { $0.id == id }) else { return false }
+        guard modelSupportsTools, let info = availableSkills.first(where: { $0.id == id }) else { return false }
         guard info.servers.isEmpty || hub.mcpEnabled && info.servers.allSatisfy(hub.isApproved) else { return false }
         return info.tools.allSatisfy {
             if $0.native { return NativeSkillTools.definitions[$0.name]?.owner == id }
@@ -848,21 +850,33 @@ final class ChatSession: ObservableObject {
         let model = catalog.current
         guard profile != nil || model != nil else { error = "Сначала выберите модель."; return }
         guard !catalog.checkingModel else { error = "Подождите, проверяю возможности модели."; return }
-        let localQR = toolsEnabled && selectedSkill == "qr" && attachments.contains(where: { $0.jpeg != nil })
+        let captionMode = model?.family == .joyCaption
+        if captionMode {
+            guard features.vision else {
+                error = "Подключите модуль зрения JoyCaption в списке моделей."
+                return
+            }
+            guard attachments.count == 1, attachments.first?.jpeg != nil else {
+                error = "Для JoyCaption прикрепите одно фото."
+                return
+            }
+        }
+        let localQR = !captionMode && toolsEnabled && selectedSkill == "qr" && attachments.contains(where: { $0.jpeg != nil })
         if !localQR, let model, model.projector != nil, !features.vision, attachments.contains(where: { $0.jpeg != nil }) {
             error = "Для этой модели нужен модуль зрения. Проверьте его в списке моделей."
             return
         }
         let originals = attachments
-        let question = text.isEmpty ? (localQR ? "Распознай QR-код на фото." : "Разбери вложения.") : text
+        let question = text.isEmpty ? (captionMode ? LocalPrompt.joyCaptionRequest
+                                      : localQR ? "Распознай QR-код на фото." : "Разбери вложения.") : text
         var item = ChatItem(user: true, text: question, attachments: originals)
         item.utcOffset = TimeZone.current.secondsFromGMT(for: item.createdAt)
         item.analyzesPhotos = features.vision && !localQR
         if localQR { item.localQR = true }
         item.context = question
-        let enabled = toolsEnabled && (profile?.tools ?? true)
-        let pinnedSkill = toolsEnabled ? selectedSkill : nil
-        let pinnedGroup = toolsEnabled ? selectedGroup : nil
+        let enabled = !captionMode && toolsEnabled && (profile?.tools ?? true)
+        let pinnedSkill = !captionMode && toolsEnabled ? selectedSkill : nil
+        let pinnedGroup = !captionMode && toolsEnabled ? selectedGroup : nil
         let textSkill = availableSkills.contains { $0.id == pinnedSkill && $0.isAuthored }
         if !enabled && (pinnedGroup != nil || (pinnedSkill != nil && !textSkill)) {
             error = "Включите поддержку инструментов в настройках сервера."
@@ -1097,7 +1111,8 @@ final class ChatSession: ObservableObject {
                 generation.recordMenu(tools)
             } else {
                 (answer, generatedWith) = try await nextReply(
-                    request, system: guidance.instruction(tools: tools, prefix: instructions), messages: &messages, tools: tools,
+                    request, system: request.model?.family == .joyCaption ? LocalPrompt.joyCaptionSystem
+                        : guidance.instruction(tools: tools, prefix: instructions), messages: &messages, tools: tools,
                     allowEmpty: !items[index].artifacts.isEmpty, completed: previousCalls,
                     usedIDs: usedIDs, repairs: &repairs, pendingMemory: &pendingMemory, generation: &generation
                 )
@@ -1421,10 +1436,12 @@ final class ChatSession: ObservableObject {
         let autoCompact = request.settings.autoCompact
         var window = request.limit
         var allowSoftLimit = true
-        var includeRecap = true
+        let captionMode = request.model?.family == .joyCaption
+        var includeRecap = !captionMode
         var includeInterruption = true
         let preserveCatalog = request.remote?.usesResponses == true && tools.contains { $0.name == SkillLibrary.listingName }
         func history(for memory: ContextMemory) -> [(Int, Turn)] {
+            guard !captionMode else { return [] }
             let turns = memory.historicalTurns(items, vision: request.capabilities.vision,
                                                replayTools: !tools.isEmpty, activeSkills: Set(active.keys),
                                                preserveCardCatalog: preserveCatalog, contextLimit: window)
@@ -1467,6 +1484,7 @@ final class ChatSession: ObservableObject {
                 return result
             } catch LocalEngineError.promptTooLong {
                 try Task.checkCancellation()
+                if captionMode { throw SuperGemError("Запрос не помещается в контекст JoyCaption. Сократите описание или увеличьте окно модели.") }
                 let tooLong = SuperGemError("Запрос не помещается в контекст. Сократите вложение, отключите лишние навыки или увеличьте окно в параметрах модели.")
                 guard autoCompact else {
                     if previous.isEmpty && candidate.summary.isEmpty { throw tooLong }

@@ -60,8 +60,10 @@ enum HuggingFace {
         let url = URL(string: "https://huggingface.co/api/models")!.appending(path: repository)
             .appending(queryItems: [.init(name: "blobs", value: "true")])
         let metadata = try await fetch(Metadata.self, from: url, session: session)
+        let knownRepository = ModelFile.featured.first { $0.repo.caseInsensitiveCompare(repository) == .orderedSame }
         if let architecture = metadata.gguf?.architecture, !architecture.isEmpty,
-           architecture != "deepseek2", ModelFamily.localFamily(architecture: architecture) == nil {
+           architecture != "deepseek2", ModelFamily.localFamily(architecture: architecture) == nil,
+           !(architecture == "llama" && knownRepository?.family == .joyCaption) {
             throw LocalEngineError.unsupported
         }
         let candidates = metadata.siblings.filter { entry in
@@ -71,7 +73,6 @@ enum HuggingFace {
                 && !name.hasPrefix("mtp/") && !name.contains("mtp-") && !name.contains("-mtp.")
                 && entry.lfs?.isValid == true
         }
-        let knownRepository = ModelFile.featured.first { $0.repo.caseInsensitiveCompare(repository) == .orderedSame }
         let projectorEntries = candidates.filter { $0.rfilename.lowercased().contains("mmproj") }
         var seen = Set<String>()
         return candidates.compactMap { entry -> ModelFile? in

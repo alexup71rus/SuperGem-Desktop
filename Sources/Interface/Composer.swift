@@ -26,7 +26,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: quick ? 7 : 10) {
-            if chat.selectedGroup != nil || chat.selectedSkill != nil {
+            if chat.modelSupportsTools && (chat.selectedGroup != nil || chat.selectedSkill != nil) {
                 selection
             }
             if !chat.attachments.isEmpty {
@@ -60,7 +60,7 @@ struct Composer: View {
                 editor.padding(.horizontal, 8).padding(.top, 5)
                 HStack(spacing: 6) {
                     options
-                    if chat.toolsEnabled {
+                    if chat.modelSupportsTools && chat.toolsEnabled {
                         Button { picking.toggle() } label: {
                             Label("Навыки", systemImage: "square.stack.3d.up")
                                 .font(.system(size: 12.5, weight: .medium))
@@ -74,7 +74,7 @@ struct Composer: View {
                             SkillPicker(chat: chat, skills: workspace.skills, hub: workspace.hub)
                                 .environmentObject(app)
                         }
-                    } else {
+                    } else if chat.modelSupportsTools {
                         Button { chat.toolsEnabled = true } label: {
                             Label("Выкл.", systemImage: "slash.circle")
                                 .font(.callout.weight(.medium))
@@ -151,6 +151,12 @@ struct Composer: View {
             .contentShape(Circle())
     }
 
+    private var editorPlaceholder: String {
+        if voice.listening { return "Слушаю…" }
+        guard models.current?.family == .joyCaption else { return "Сообщение" }
+        return chat.attachments.contains(where: { $0.jpeg != nil }) ? "Как описать фото" : "Прикрепите одно фото"
+    }
+
     private var editor: some View {
         MessageEditor(text: $chat.draft, height: $height, focus: workspace.focus,
                       maximumHeight: quick ? 94 : 144, editable: !workspace.switching && !voice.listening,
@@ -158,7 +164,7 @@ struct Composer: View {
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if chat.draft.isEmpty {
-                    Text(voice.listening ? "Слушаю…" : "Сообщение")
+                    Text(editorPlaceholder)
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary).padding(.top, 2).allowsHitTesting(false)
                 }
@@ -182,7 +188,7 @@ struct Composer: View {
     private var options: some View {
         Menu {
             Button { adding = true } label: { Label("Прикрепить файл…", systemImage: "paperclip") }
-            if chat.toolsEnabled {
+            if chat.modelSupportsTools && chat.toolsEnabled {
                 if quick {
                     Menu("Навыки", systemImage: "square.stack.3d.up") {
                         ForEach(chat.availableSkills) { skill in
@@ -204,9 +210,11 @@ struct Composer: View {
                     }
                 }
             }
-            Divider()
-            Toggle("Инструменты", isOn: $chat.toolsEnabled)
-            Button("Настроить инструменты…") { app.openSettings(.tools) }
+            if chat.modelSupportsTools {
+                Divider()
+                Toggle("Инструменты", isOn: $chat.toolsEnabled)
+                Button("Настроить инструменты…") { app.openSettings(.tools) }
+            }
         } label: {
             Group {
                 if workspace.reading { ProgressView().controlSize(.small) }

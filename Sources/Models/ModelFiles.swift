@@ -133,6 +133,12 @@ struct ModelFile: Identifiable, Codable, Hashable, Sendable {
                   sha256: "023713a5240bf58a84d2890a30deb2e0485abb5b9b9c33ba67596e9248b35f80", family: .qwen35,
                   projector: .init(file: "mmproj-F16.gguf", size: 918166080,
                                    sha256: "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f")),
+        ModelFile(title: "JoyCaption Beta One · Q4_K",
+                  repo: "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
+                  file: "Llama-Joycaption-Beta-One-Hf-Llava-Q4_K.gguf", size: 4_920_735_936,
+                  sha256: "e8ae55dd07e61d541ab741d6ed63e7810192cea65d7ef8cda69b2a99fb06dc15", family: .joyCaption,
+                  projector: .init(file: "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf", size: 877_771_808,
+                                   sha256: "94002cb5c354c7c9e538e64f37d593db9eceeca2e94573bae6cd3b2bd8bb1952")),
         ModelFile(title: "Gemma 4 · E4B", repo: "unsloth/gemma-4-E4B-it-GGUF",
                   file: "gemma-4-E4B-it-Q8_0.gguf", size: 8192953472,
                   sha256: "f8854aa4480df62585a279e7ca0a881554fc18a41c59c4f62642d16a2ae47012", family: .gemma4),
@@ -155,6 +161,7 @@ struct ModelFile: Identifiable, Codable, Hashable, Sendable {
     static let knownModels = featured + gigaChatLightning
 
     static func guess(_ name: String) -> ModelFamily {
+        if ModelFamily.isJoyCaptionName(name) { return .joyCaption }
         let compact = name.lowercased().filter { $0.isLetter || $0.isNumber }
         if compact.contains("lfm3") { return .lfm3 }
         if compact.contains("lfm2") { return .lfm }

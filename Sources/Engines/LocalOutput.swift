@@ -102,6 +102,11 @@ struct LocalOutput {
     }
 
     private mutating func drain(emit: (String) -> Void) throws {
+        if family == .joyCaption {
+            consume(pending, emit: emit)
+            pending = ""
+            return
+        }
         while !pending.isEmpty, state != .stopped {
             if state == .afterCall {
                 // Qwen3.5 allows more calls in the same turn, with no prose suffix.

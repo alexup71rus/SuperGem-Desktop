@@ -31,7 +31,7 @@ struct InferenceBridge {
         try Self.encode(["object": "list", "data": [[
             "id": modelID, "object": "model", "created": 0, "owned_by": "supergem",
             "name": model.displayName, "supports_chat_completions": true, "supports_streaming": true,
-            "supports_tools": true, "supports_vision": projector != nil, "supports_temperature": true,
+            "supports_tools": model.family.supportsTools, "supports_vision": projector != nil, "supports_temperature": true,
             "thinking_support": capabilities.thinking.rawValue, "context_length": contextLimit
         ] as Object]])
     }
@@ -78,9 +78,23 @@ struct InferenceBridge {
         guard let rawMessages = json["messages"] as? [Object], !rawMessages.isEmpty else {
             throw Failure.invalid("Specify at least one message.")
         }
-        let messages = try rawMessages.map(parseMessage)
-        guard messages.contains(where: { $0.role == "user" }) else {
-            throw Failure.invalid("Specify at least one user message.")
+        let messages: [Turn]
+        if model.family == .joyCaption {
+            guard let latestUser = rawMessages.last(where: { $0["role"] as? String == "user" }) else {
+                throw Failure.invalid("Specify at least one user message.")
+            }
+            let user = try parseMessage(latestUser)
+            guard user.images.count == 1 else { throw Failure.invalid("JoyCaption requires one image in the latest user message.") }
+            let system = try rawMessages.filter { message in
+                let role = message["role"] as? String
+                return role == "system" || role == "developer"
+            }.map(parseMessage)
+            messages = system + [user]
+        } else {
+            messages = try rawMessages.map(parseMessage)
+            guard messages.contains(where: { $0.role == "user" }) else {
+                throw Failure.invalid("Specify at least one user message.")
+            }
         }
         let images = messages.reduce(0) { $0 + $1.images.count }
         if images > 12 { throw Failure.context }
@@ -113,6 +127,9 @@ struct InferenceBridge {
             (capabilities.thinking != .none && (toggle ?? effort.map { $0 != "none" && $0 != "automatic" } ?? false))
 
         let (tools, forceTool) = try Self.parseTools(json)
+        guard model.family.supportsTools || tools.isEmpty && !forceTool else {
+            throw Failure.invalid("JoyCaption does not support tools.")
+        }
         return ChatRequest(stream: stream, includeUsage: includeUsage, messages: messages, tools: tools, thinking: thinking,
                            forceTool: forceTool, temperature: temperature?.floatValue, maxOutputTokens: limit?.intValue)
     }

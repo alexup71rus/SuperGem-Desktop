@@ -227,9 +227,10 @@ struct DesktopModelsSettings: View {
                 Text("Файл перемещён, изменён или недоступен. Откройте GGUF снова.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if model.projector != nil && model.projectorURL == nil {
+            } else if model.projectorURL == nil && (model.projector != nil || model.family == .joyCaption) {
                 HStack(spacing: 7) {
-                    Text("Только текст").font(.caption).foregroundStyle(.secondary)
+                    Text(model.family == .joyCaption ? "Нужен модуль зрения" : "Только текст")
+                        .font(.caption).foregroundStyle(.secondary)
                     if let bundle = catalog.missingProjector(for: model) {
                         Button("Скачать модуль зрения" + (bundle.formattedProjectorSize.map { " · " + $0 } ?? "")) {
                             catalog.download(bundle)

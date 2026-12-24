@@ -99,7 +99,13 @@ struct LocalPrompt {
         thinking && (family == .lfm3 || family.usesQwen3ChatTemplate || family == .qwen35 || (family == .gemma4 && continuesToolTurn))
     }
 
+    static let joyCaptionSystem = "You are a helpful image captioner."
+    static let joyCaptionRequest = "Write a detailed description for this image."
+
     func render(system: [Turn], conversation: [Turn], tools: [ToolSpec]) throws -> String {
+        if family == .joyCaption {
+            return try renderJoyCaption(system: system, conversation: conversation)
+        }
         let conversation = Turn.withTimeContext(conversation, preciseForLatest: tools.contains(where: \.needsMessageTimes), keepRequestTimes: true)
         if family == .gigachat {
             return try renderGiga(system: system, conversation: conversation, tools: tools)
@@ -202,9 +208,30 @@ struct LocalPrompt {
             return "<bos>" + messages.map {
                 "<start_of_turn>\($0.role == "assistant" ? "model" : $0.role)\n\($0.text)<end_of_turn>\n"
             }.joined() + "<start_of_turn>model\n" + (forcedToolPrefix ?? "")
-        case .lfm3, .gemma4, .qwen35, .gigachat, .auto:
+        case .lfm3, .gemma4, .qwen35, .gigachat, .joyCaption, .auto:
             throw LocalEngineError.unsupported
         }
+    }
+
+    private func renderJoyCaption(system: [Turn], conversation: [Turn]) throws -> String {
+        guard let user = conversation.last(where: { $0.role == "user" }), user.images.count == 1,
+              let mediaMarker else { throw LocalEngineError.invalidImage }
+        func message(_ role: String, _ text: String) -> String {
+            "<|start_header_id|>\(role)<|end_header_id|>\n\n\(text)<|eot_id|>"
+        }
+        func escape(_ text: String) -> String {
+            text.replacingOccurrences(of: "<|", with: "＜|")
+                .replacingOccurrences(of: mediaMarker, with: "＜" + mediaMarker.dropFirst())
+        }
+        let instruction = system.map(\.text).joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = user.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // mtmd replaces only the middle image slot with embeddings. The MLP projector supplies no boundary tokens.
+        let image = "<|reserved_special_token_70|>" + mediaMarker + "<|reserved_special_token_71|>"
+        let systemText = "Cutting Knowledge Date: December 2023\nToday Date: 26 July 2024\n\n"
+            + escape(instruction.isEmpty ? Self.joyCaptionSystem : instruction)
+        return "<|begin_of_text|>" + message("system", systemText)
+            + message("user", image + escape(request.isEmpty ? Self.joyCaptionRequest : request))
+            + "<|start_header_id|>assistant<|end_header_id|>\n\n"
     }
 
     private func renderGiga(system: [Turn], conversation: [Turn], tools: [ToolSpec]) throws -> String {
