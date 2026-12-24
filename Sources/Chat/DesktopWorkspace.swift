@@ -65,11 +65,10 @@ final class DesktopWorkspace: ObservableObject {
                                             defaults: defaults, store: store, studioAdapterDirectory: adapters))
         observeChat()
         var localFile = models.current?.localURL
-        modelObservation = models.$selection.combineLatest(models.remoteProfilePublisher, models.$installed)
+        modelObservation = models.$selection.combineLatest(models.$installed)
             .dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.chat.syncModel()
                 let nextFile = self.models.current?.localURL
                 if localFile != nextFile {
                     localFile = nextFile

@@ -24,7 +24,7 @@ struct DesktopCompute: Sendable {
     private static let modePreferencePrefix = "local.compute."
 
     static func mode(for modelID: String, defaults: UserDefaults = .standard) -> Mode {
-        defaults.string(forKey: modePreferencePrefix + modelID).flatMap(Mode.init(rawValue:)) ?? .cpu
+        defaults.string(forKey: modePreferencePrefix + modelID).flatMap(Mode.init(rawValue:)) ?? .gpu
     }
 
     static func setMode(_ mode: Mode, for modelID: String, defaults: UserDefaults = .standard) {
@@ -38,7 +38,7 @@ struct DesktopCompute: Sendable {
     let mode: Mode
     let threads: Int32
 
-    init(mode: Mode = .cpu, threads: Int = defaultThreads) {
+    init(mode: Mode = .gpu, threads: Int = defaultThreads) {
         self.mode = mode
         self.threads = Int32(min(max(1, threads), Self.maximum))
     }

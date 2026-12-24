@@ -10,6 +10,7 @@ struct InferenceBridge {
     let model: ModelFile
     let capabilities: ModelCapabilities
     var options = LocalOptions()
+    var defaultThinking = false
 
     var modelID: String { Self.modelID(for: model) }
 
@@ -124,7 +125,7 @@ struct InferenceBridge {
             throw Failure.invalid("Unsupported reasoning_effort.")
         }
         let thinking = capabilities.thinking == .always ||
-            (capabilities.thinking != .none && (toggle ?? effort.map { $0 != "none" && $0 != "automatic" } ?? false))
+            (capabilities.thinking != .none && (toggle ?? effort.map { $0 != "none" && $0 != "automatic" } ?? defaultThinking))
 
         let (tools, forceTool) = try Self.parseTools(json)
         guard model.family.supportsTools || tools.isEmpty && !forceTool else {

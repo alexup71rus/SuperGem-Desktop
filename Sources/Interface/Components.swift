@@ -236,6 +236,23 @@ struct CPUThreadPicker: View {
     }
 }
 
+struct ComputeModePicker: View {
+    @ObservedObject var chat: ChatSession
+    let model: ModelFile
+
+    var body: some View {
+        Picker("Вычисления", selection: Binding(
+            get: { chat.computeMode(for: model) },
+            set: { chat.setComputeMode($0, for: model) }
+        )) {
+            ForEach(chat.computeModes(for: model), id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .disabled(chat.localGenerationActive)
+    }
+}
+
 struct ModelMenu: View {
     @EnvironmentObject private var app: ApplicationController
     @ObservedObject var models: ModelCatalog
@@ -255,16 +272,10 @@ struct ModelMenu: View {
                         .disabled(!models.canUse(model) || chat.busy)
                     }
                     if let model = models.current {
+                        Divider()
                         let mode = chat.computeMode(for: model)
                         Menu("Вычисления · \(mode.rawValue)") {
-                            Picker("Вычисления", selection: Binding(
-                                get: { chat.computeMode(for: model) },
-                                set: { chat.setComputeMode($0, for: model) }
-                            )) {
-                                ForEach(chat.computeModes(for: model), id: \.self) { item in
-                                    Text(item.rawValue).tag(item)
-                                }
-                            }.pickerStyle(.inline)
+                            ComputeModePicker(chat: chat, model: model).pickerStyle(.inline)
                         }.disabled(chat.localGenerationActive)
                         if mode.usesCPUThreads {
                             Menu("Потоки CPU · \(chat.computeSettings(for: model).threads)") {

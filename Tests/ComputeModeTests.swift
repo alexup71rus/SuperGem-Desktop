@@ -24,6 +24,46 @@ private actor ComputeRecordingEngine: ChatInference {
 }
 
 final class ComputeModeTests: XCTestCase {
+    @MainActor func testImmediateEditAfterSelectionAndReopeningCatalog() async throws {
+        let data = try ChatFixture()
+        defer { data.close() }
+        try await data.withModel()
+        let first = try XCTUnwrap(data.models.current)
+        let engine = ComputeRecordingEngine()
+        let workspace = data.workspace(engine)
+        let session = workspace.chat
+        let custom = GenerationSettings(contextLimit: 4096, autoCompact: false, temperature: 0.35, thinking: true)
+        session.settings = custom
+        session.setComputeMode(.cpu, for: first)
+        let url = data.root.appending(path: "Second.gguf")
+        try modelFixture(strings: ["general.architecture": "qwen35", "general.name": "Second"],
+                         integers: ["qwen35.context_length": 32768]).write(to: url)
+        try await data.models.importModel(url)
+        let second = try XCTUnwrap(data.models.current)
+        XCTAssertEqual(session.settings, GenerationSettings())
+        session.settings.temperature = 0.8
+        session.draft = "Draft"
+        await workspace.newChat()
+        XCTAssertEqual(workspace.chat.settings.temperature, 0.8)
+        data.models.selectLocal(first)
+        XCTAssertEqual(workspace.chat.settings, custom)
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: data.identity))
+        let models = ModelCatalog(defaults: defaults, directory: data.root.appending(path: "Models"))
+        let restored = ChatSession(catalog: models, skills: data.skills, hub: data.hub, engine: engine,
+                                   defaults: defaults, studioAdapterDirectory: data.root.appending(path: "Adapters"))
+        XCTAssertEqual(models.current?.id, first.id)
+        XCTAssertEqual(restored.settings, custom)
+        XCTAssertEqual(restored.computeMode(for: first), .cpu)
+        restored.setComputeMode(.gpu, for: first)
+        models.selectLocal(second)
+        XCTAssertEqual(restored.settings.temperature, 0.8)
+        XCTAssertFalse(restored.settings.thinking)
+        models.selectLocal(first)
+        XCTAssertEqual(restored.settings, custom)
+        XCTAssertEqual(data.session(engine).computeMode(for: first), .gpu)
+    }
+
     @MainActor func testComputeModePersistsPerModelAndStaysStableAcrossToolRounds() async throws {
         let data = try ChatFixture()
         defer { data.close() }
@@ -34,7 +74,8 @@ final class ComputeModeTests: XCTestCase {
 
         XCTAssertEqual(session.computeModes(for: first), [.cpu, .gpu])
         session.setComputeMode(.hybrid, for: first)
-        XCTAssertEqual(session.computeMode(for: first), .cpu)
+        XCTAssertEqual(session.computeMode(for: first), .gpu)
+        session.setComputeMode(.cpu, for: first)
         let legacy = min(3, DesktopCompute.maximum)
         data.defaults.set(legacy, forKey: "local.cpuThreads")
         let picker = CPUThreadPicker(chat: session, model: first)
@@ -54,7 +95,7 @@ final class ComputeModeTests: XCTestCase {
         try await data.wait { !data.models.checkingModel }
         let other = try XCTUnwrap(data.models.installed.first { $0.id != first.id })
         data.models.selectLocal(other)
-        XCTAssertEqual(session.computeMode(for: other), .cpu)
+        XCTAssertEqual(session.computeMode(for: other), .gpu)
         XCTAssertEqual(session.computeSettings(for: other).threads, Int32(legacy))
         XCTAssertTrue(session.computeModes(for: other).contains(.hybrid))
         session.setComputeMode(.hybrid, for: other)
@@ -107,6 +148,7 @@ final class ComputeModeTests: XCTestCase {
         let model = try XCTUnwrap(data.models.current)
         let engine = LocalEngine()
         let chat = data.session(engine)
+        chat.setComputeMode(.cpu, for: model)
         chat.settings.temperature = 0
         chat.toolsEnabled = false
         let picker = CPUThreadPicker(chat: chat, model: model)

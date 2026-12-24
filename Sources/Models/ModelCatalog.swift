@@ -144,13 +144,14 @@ final class ModelCatalog: ObservableObject {
     @Published private(set) var inspectionErrors: [String: String] = [:]
     @Published private(set) var importingFilename: String?
     @Published var error: String?
-    @Published private var providerState: SavedProviderState
+    // @Published emits before assignment. Chat settings must follow the committed selection synchronously.
+    let selectionChanged = PassthroughSubject<Void, Never>()
+    @Published private var providerState: SavedProviderState {
+        didSet { selectionChanged.send() }
+    }
     var providers: [SavedProvider] { providerState.providers }
     var activeProviderID: UUID? { providerState.activeID }
     var remoteProfile: RemoteProfile { providerState.activeProfile }
-    var remoteProfilePublisher: AnyPublisher<RemoteProfile, Never> {
-        $providerState.map(\.activeProfile).removeDuplicates().eraseToAnyPublisher()
-    }
     var cloudModels: [RemoteProfile] { providerState.active?.models ?? [] }
     var hasProviderKey: Bool { providerState.active?.key(using: credential) != nil }
     var providerConfigured: Bool { providerState.active != nil }
@@ -163,6 +164,7 @@ final class ModelCatalog: ObservableObject {
     @Published var selection: String {
         didSet {
             defaults.set(selection, forKey: "selectedModel")
+            selectionChanged.send()
         }
     }
     private var transfer: Task<Void, Never>?

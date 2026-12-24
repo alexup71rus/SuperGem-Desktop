@@ -428,6 +428,7 @@ final class ChatSession: ObservableObject {
         self.skills = skills
         self.hub = hub
         syncModel()
+        catalog.selectionChanged.sink { [weak self] in self?.syncModel() }.store(in: &observers)
         do {
             if let restored = try store?.load() {
                 items = restored.items

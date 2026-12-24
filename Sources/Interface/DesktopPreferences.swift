@@ -93,7 +93,7 @@ private struct GenerationPreferences: View {
 
     var body: some View {
         Form {
-            Section(models.activeName) {
+            Section {
                 Picker("Окно контекста", selection: $chat.settings.contextLimit) {
                     ForEach(GenerationSettings.windows, id: \.self) { limit in
                         Text("\(limit) токенов").tag(limit)
@@ -124,11 +124,18 @@ private struct GenerationPreferences: View {
                 if !chat.capabilities.details.isEmpty {
                     Text(chat.capabilities.details).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
+            } header: {
+                Text(models.activeName)
+            } footer: {
+                if models.hasSelection {
+                    Text("Параметры ответа сохраняются отдельно для каждой модели.")
+                }
             }
             .disabled(!models.hasSelection)
             if let model = models.current {
                 let mode = chat.computeMode(for: model)
                 Section {
+                    ComputeModePicker(chat: chat, model: model)
                     if mode.usesCPUThreads {
                         CPUThreadPicker(chat: chat, model: model)
                     }

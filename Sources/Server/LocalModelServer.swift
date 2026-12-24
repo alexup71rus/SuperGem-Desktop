@@ -180,7 +180,7 @@ final class LocalModelServer: ObservableObject {
                                            temperature: settings.temperature, projector: selected.projectorURL,
                                            compute: DesktopCompute.load(for: serving, defaults: self.defaults))
                 return InferenceBridge(engine: self.workspace.engine, model: selected,
-                                       capabilities: capabilities, options: options)
+                                       capabilities: capabilities, options: options, defaultThinking: settings.thinking)
             }
             service = server
             boundAddress = address

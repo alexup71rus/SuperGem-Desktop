@@ -4,7 +4,8 @@ import XCTest
 
 private actor BridgeEngine: ChatInference {
     private let fail: Bool
-    private(set) var requests = 0
+    private(set) var thinkingFlags: [Bool] = []
+    var requests: Int { thinkingFlags.count }
 
     init(fail: Bool = false) { self.fail = fail }
 
@@ -12,7 +13,7 @@ private actor BridgeEngine: ChatInference {
 
     func generate(file: URL, family: ModelFamily, messages: [Turn], tools: [ToolSpec], thinking: Bool,
                   forceTool: Bool, options: LocalOptions, onText: @escaping @Sendable (String) -> Void) async throws -> Reply {
-        requests += 1
+        thinkingFlags.append(thinking)
         if fail { throw LocalEngineError.promptTooLong }
         XCTAssertEqual(family, .qwen35)
         XCTAssertEqual(file.lastPathComponent, String(repeating: "a", count: 64) + ".gguf")
@@ -26,7 +27,6 @@ private actor BridgeEngine: ChatInference {
         XCTAssertEqual(messages[3].callID, "call_previous")
         XCTAssertEqual(messages[3].text, "A result from the phone")
         XCTAssertEqual(tools.map(\.name), ["mobile_tool"])
-        XCTAssertTrue(thinking)
         XCTAssertFalse(forceTool)
         XCTAssertEqual(options.temperature, 0.25)
         XCTAssertEqual(options.maxOutputTokens, 60)
@@ -110,6 +110,19 @@ final class InferenceBridgeTests: XCTestCase {
         try bridge.prepareChat(JSONSerialization.data(withJSONObject: payload))
     }
 
+    func testModelThinkingDefaultAndExplicitOverride() async throws {
+        let engine = BridgeEngine()
+        var bridge = bridge(engine)
+        bridge.defaultThinking = true
+        var payload = mobileRequest(modelID: bridge.modelID, stream: false)
+        payload.removeValue(forKey: "chat_template_kwargs")
+        _ = try await bridge.complete(prepare(payload, for: bridge))
+        payload["enable_thinking"] = false
+        _ = try await bridge.complete(prepare(payload, for: bridge))
+        let flags = await engine.thinkingFlags
+        XCTAssertEqual(flags, [true, false])
+    }
+
     func testModelListAndMobileChatCompletionRoundTrip() async throws {
         let engine = BridgeEngine()
         let bridge = bridge(engine)
@@ -141,6 +154,8 @@ final class InferenceBridgeTests: XCTestCase {
         XCTAssertEqual(function["arguments"] as? String, "{\"text\":\"next\"}")
         let requests = await engine.requests
         XCTAssertEqual(requests, 1)
+        let flags = await engine.thinkingFlags
+        XCTAssertEqual(flags, [true])
     }
 
     func testSSEUsesMobileDeltaKeysAndStableCompletionID() async throws {
