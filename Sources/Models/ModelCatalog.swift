@@ -692,6 +692,33 @@ final class ModelCatalog: ObservableObject {
         paused.sort { $0.model.title.localizedStandardCompare($1.model.title) == .orderedAscending }
     }
 
+    func trashReference(_ model: ModelFile, moveToTrash: (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }) {
+        guard importingFilename == nil else {
+            error = "Дождитесь проверки открытого файла GGUF."
+            return
+        }
+        // The reference or the file itself may have changed while the dialog was open.
+        guard let weight = model.referencedWeight,
+              references.contains(where: { $0.id == model.id && $0.referencedWeight == weight }),
+              weight.isAvailable else {
+            error = "Файл модели изменился или недоступен. Проверьте его расположение."
+            return
+        }
+        do {
+            try moveToTrash(weight.url)
+            // A user can also open a downloaded GGUF directly from the Models folder.
+            if let index = downloaded.firstIndex(where: { $0.localURL == weight.url }) {
+                downloaded.remove(at: index)
+                save()
+            }
+            remove(model)
+        } catch {
+            self.error = "Не удалось переместить файл в Корзину. " + error.localizedDescription
+        }
+    }
+
     func remove(_ model: ModelFile) {
         if model.isReferenced {
             guard importingFilename == nil else { return }

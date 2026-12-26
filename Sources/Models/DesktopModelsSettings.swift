@@ -26,6 +26,7 @@ struct DesktopModelsSettings: View {
     @State private var confirmation: Confirmation?
 
     private enum Confirmation {
+        case trashReference(ModelFile)
         case deleteModel(ModelFile)
         case deletePartial(ModelFile)
         case cancelDownload
@@ -33,6 +34,7 @@ struct DesktopModelsSettings: View {
 
         var title: String {
             switch self {
+            case .trashReference(let model): "Переместить «\(model.displayName)» в Корзину?"
             case .deleteModel(let model): "Удалить «\(model.displayName)»?"
             case .deletePartial(let model): "Удалить незавершённую загрузку «\(model.displayName)»?"
             case .cancelDownload: "Отменить загрузку и удалить скачанную часть?"
@@ -42,6 +44,7 @@ struct DesktopModelsSettings: View {
 
         var button: String {
             switch self {
+            case .trashReference: "Переместить в Корзину"
             case .cancelDownload: "Отменить загрузку"
             case .deleteAllDownloads: "Удалить скачанные модели"
             default: "Удалить"
@@ -99,6 +102,7 @@ struct DesktopModelsSettings: View {
         ), titleVisibility: .visible, presenting: confirmation) { action in
             Button(action.button, role: .destructive) {
                 switch action {
+                case .trashReference(let model): catalog.trashReference(model)
                 case .deleteModel(let model): catalog.remove(model)
                 case .deletePartial(let model): catalog.deletePartial(model)
                 case .cancelDownload: catalog.cancel()
@@ -107,7 +111,9 @@ struct DesktopModelsSettings: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { action in
-            if case .deleteAllDownloads = action {
+            if case .trashReference(let model) = action {
+                Text("В Корзину попадёт исходный файл GGUF. Другие приложения потеряют к нему доступ. Модуль зрения останется на диске.\n\n\(model.localURL.path)")
+            } else if case .deleteAllDownloads = action {
                 Text("Удалятся скачанные модели, модули зрения и незавершённые загрузки. Подключённые файлы GGUF, чаты и облачные настройки сохранятся.")
             }
         }
@@ -188,6 +194,11 @@ struct DesktopModelsSettings: View {
                     Button("Выбрать") { catalog.selectLocal(model) }.controlSize(.small)
                 }
                 Menu {
+                    Button("Показать в Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([model.localURL])
+                    }
+                    .disabled(!model.isAvailable)
+                    Divider()
                     if model.isReferenced {
                         Button(model.projector == nil ? "Выбрать модуль зрения…" : "Заменить модуль зрения…") {
                             chooseFile(projectorFor: model)
@@ -205,6 +216,10 @@ struct DesktopModelsSettings: View {
                         Divider()
                         Button("Убрать из списка") { catalog.remove(model) }
                             .disabled(catalog.importingFilename != nil)
+                        Button("Переместить в Корзину…", role: .destructive) {
+                            confirmation = .trashReference(model)
+                        }
+                        .disabled(!model.isAvailable || catalog.importingFilename != nil)
                     } else {
                         Button("Удалить файлы…", role: .destructive) { confirmation = .deleteModel(model) }
                             .disabled(catalog.downloading != nil)

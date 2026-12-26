@@ -3,6 +3,50 @@ import XCTest
 @testable import SuperGemDesktop
 
 final class ModelRemovalTests: XCTestCase {
+    @MainActor func testTrashReferenceOnlyForgetsModelAfterSuccessfulMove() async throws {
+        let data = try ChatFixture()
+        defer { data.close() }
+        try await data.withModel()
+        let catalog = data.models
+        let model = try XCTUnwrap(catalog.current)
+        let destination = data.root.appending(path: "Trash.gguf")
+        catalog.trashReference(model) { _ in throw CocoaError(.fileWriteNoPermission) }
+        XCTAssertNotNil(catalog.error)
+        XCTAssertEqual(catalog.current?.id, model.id)
+        XCTAssertTrue(model.isAvailable)
+        catalog.error = nil
+        catalog.trashReference(model) { url in
+            XCTAssertEqual(url, model.localURL)
+            try FileManager.default.moveItem(at: url, to: destination)
+        }
+        XCTAssertNil(catalog.error)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertTrue(catalog.installed.isEmpty)
+        XCTAssertNil(catalog.current)
+        let reopened = ModelCatalog(defaults: data.defaults, directory: data.root.appending(path: "Models"))
+        XCTAssertTrue(reopened.installed.isEmpty)
+    }
+
+    @MainActor func testTrashRejectsReplacementAndStaleConfirmation() async throws {
+        let data = try ChatFixture()
+        defer { data.close() }
+        try await data.withModel()
+        let catalog = data.models
+        let model = try XCTUnwrap(catalog.current)
+        try Data(repeating: 1, count: 40).write(to: model.localURL, options: .atomic)
+        catalog.trashReference(model) { _ in XCTFail("Replacement must stay") }
+        XCTAssertNotNil(catalog.error)
+        XCTAssertEqual(catalog.installed.first?.id, model.id)
+        try await data.withModel()
+        let fresh = try XCTUnwrap(catalog.current)
+        catalog.remove(fresh)
+        XCTAssertTrue(fresh.isAvailable)
+        catalog.error = nil
+        catalog.trashReference(fresh) { _ in XCTFail("Detached file must stay") }
+        XCTAssertNotNil(catalog.error)
+        XCTAssertTrue(fresh.isAvailable)
+    }
+
     @MainActor func testRemoveAllModelsPreservesReferencesAndOtherFiles() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
